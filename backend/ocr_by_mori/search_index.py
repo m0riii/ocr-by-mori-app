@@ -115,10 +115,18 @@ class SearchIndex:
         self.conn.commit()
 
     def remove_folder(self, path: str) -> None:
-        self.conn.execute("DELETE FROM folders WHERE path = ?", (path,))
-        self.conn.execute(
-            "DELETE FROM files WHERE path LIKE ?", (path.rstrip("/") + "/%",)
-        )
+        # Windows paths may be stored with either separator; match both.
+        variants = {path, path.replace("\\", "/"), path.replace("/", "\\")}
+        for v in variants:
+            self.conn.execute("DELETE FROM folders WHERE path = ?", (v,))
+            self.conn.execute(
+                "DELETE FROM files WHERE path LIKE ?",
+                (v.rstrip("/\\") + "/%",),
+            )
+            self.conn.execute(
+                "DELETE FROM files WHERE path LIKE ?",
+                (v.rstrip("/\\") + "\\%",),
+            )
         self.conn.commit()
         self._vacuum_fts()
 
