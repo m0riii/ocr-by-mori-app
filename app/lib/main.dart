@@ -2460,8 +2460,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             color: t.textPrimary,
           ),
         ),
-        // Close stays pinned in actions, outside the scroll area.
-        actionsAlignment: MainAxisAlignment.start,
+        // Close stays pinned in actions, outside the scroll area,
+        // centered (not left or right) in both fa RTL and en LTR.
+        actionsAlignment: MainAxisAlignment.center,
         content: SizedBox(
           width: 460,
           child: ConstrainedBox(
