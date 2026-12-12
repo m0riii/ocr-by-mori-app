@@ -1784,24 +1784,33 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   final _pageKeys = <int, GlobalKey>{};
   final _listKey = GlobalKey();
   final _scrollController = ScrollController();
-  // Preview futures cached per page so rebuilds never refetch; a
-  // future is only created when ListView.builder builds that page's
-  // section, so huge books don't render every page up front.
-  final _previews = <int, Future<Uint8List?>>{};
+  // App-level preview cache (survives dialog close/reopen, so a
+  // reopened viewer shows previews instantly) + in-flight dedupe.
+  // v0.8 bug: per-dialog futures + concurrent backend renders hung
+  // forever on reopen, leaving an endless spinner.
+  static final _previewCache = <String, Uint8List>{};
+  static final _previewInFlight = <String, Future<Uint8List?>>{};
   late int _currentPage;
 
   Future<Uint8List?> _previewFor(int page) {
-    return _previews.putIfAbsent(page, () async {
+    final key = '${widget.filePath}#$page';
+    final cached = _previewCache[key];
+    if (cached != null) return Future.value(cached);
+    return _previewInFlight.putIfAbsent(key, () async {
       try {
-        final r = await widget.backend.call('page_preview', {
-          'path': widget.filePath,
-          'page': page,
-        });
+        final r = await widget.backend
+            .call('page_preview', {'path': widget.filePath, 'page': page})
+            .timeout(const Duration(seconds: 20));
         final b64 = r['image_base64'] as String?;
         if (b64 == null || b64.isEmpty) return null;
-        return base64Decode(b64);
+        final bytes = base64Decode(b64);
+        if (_previewCache.length > 60) _previewCache.clear();
+        _previewCache[key] = bytes;
+        return bytes;
       } catch (_) {
-        return null; // preview is best-effort; hide silently
+        return null; // best-effort; retry placeholder shown
+      } finally {
+        _previewInFlight.remove(key);
       }
     });
   }
@@ -1859,7 +1868,17 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
           );
         }
         final bytes = snap.data;
-        if (bytes == null) return const SizedBox.shrink();
+        if (bytes == null) {
+          // Failed/timed out: tap to retry instead of endless spinner.
+          return GestureDetector(
+            onTap: () => setState(() {}),
+            child: Container(
+              height: _previewHeight,
+              alignment: Alignment.center,
+              child: Icon(Icons.refresh, size: 30, color: t.textMuted),
+            ),
+          );
+        }
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: GestureDetector(
