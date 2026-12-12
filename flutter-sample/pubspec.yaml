@@ -1,0 +1,23 @@
+name: ocr_by_mori_sample
+description: "OCR by Mori - Flutter look-and-feel sample (main screen only, static data)."
+publish_to: 'none'
+version: 0.0.1
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Vazirmatn
+      fonts:
+        - asset: assets/fonts/Vazirmatn.ttf
+    - family: ArchivoBlack
+      fonts:
+        - asset: assets/fonts/ArchivoBlack-Regular.ttf
