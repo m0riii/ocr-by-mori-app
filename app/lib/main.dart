@@ -1826,6 +1826,13 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     );
   }
 
+  // Fixed preview height: placeholder and loaded image occupy the
+  // exact same space, so item heights never jump while scrolling.
+  // (v0.8 bug: 220px placeholder grew to ~500px on load, which kept
+  // changing maxScrollExtent mid-drag and pinned the scrollbar
+  // thumb at the bottom.)
+  static const _previewHeight = 430.0;
+
   Widget _pagePreview(int page) {
     final t = widget.tokens;
     return FutureBuilder<Uint8List?>(
@@ -1833,7 +1840,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
       builder: (ctx, snap) {
         if (snap.connectionState != ConnectionState.done) {
           return Container(
-            height: 220,
+            height: _previewHeight,
             alignment: Alignment.center,
             child: SizedBox(
               width: 26,
@@ -1854,17 +1861,16 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: Container(
+                height: _previewHeight,
+                width: double.infinity,
                 decoration: BoxDecoration(
                   border: Border.all(color: t.cardBorder),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 500),
-                  child: Image.memory(
-                    bytes,
-                    width: double.infinity,
-                    fit: BoxFit.contain,
-                  ),
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  cacheWidth: 760,
                 ),
               ),
             ),
@@ -2039,6 +2045,10 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
               child: ListView.builder(
                 key: _listKey,
                 controller: _scrollController,
+                // Keep several pages built above/below so scrollbar
+                // drags (especially back up from the bottom) don't
+                // fight extent re-estimation of unbuilt items.
+                scrollCacheExtent: const ScrollCacheExtent.pixels(4000),
                 // Gutter so text never sits under the thumb.
                 padding: const EdgeInsetsDirectional.only(end: 18),
                 itemCount: widget.pages.length,
