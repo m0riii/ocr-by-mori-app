@@ -40,6 +40,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path flutter_app/assets/fonts | Out-Null
           Invoke-WebRequest -Uri 'https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf' -OutFile 'flutter_app/assets/fonts/Vazirmatn.ttf'
           Invoke-WebRequest -Uri 'https://github.com/google/fonts/raw/main/ofl/archivoblack/ArchivoBlack-Regular.ttf' -OutFile 'flutter_app/assets/fonts/ArchivoBlack-Regular.ttf'
+          (Get-Content flutter_app/windows/runner/main.cpp) -replace 'ocr_by_mori', 'OCR by Mori' | Set-Content flutter_app/windows/runner/main.cpp
+          (Get-Content flutter_app/windows/runner/Runner.rc) -replace 'ocr_by_mori', 'OCR by Mori' | Set-Content flutter_app/windows/runner/Runner.rc
       - name: Build Flutter for Windows
         shell: pwsh
         working-directory: flutter_app
