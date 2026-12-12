@@ -410,6 +410,8 @@ class _OcrAppState extends State<OcrApp> {
       }
       await _refreshAll();
       if (!mounted) return;
+      await _restoreSession();
+      if (!mounted) return;
       setState(() => _ready = true);
       final note = _ping['engine_note'];
       if (note is String && note.isNotEmpty) {
@@ -503,6 +505,64 @@ class _OcrAppState extends State<OcrApp> {
     });
   }
 
+  // ------------------------------------------------------ session restore
+  // Theme/language restore in _boot from settings; folders/history
+  // come from the backend index. The last query and selection are
+  // persisted here so reopening the app looks like Mori left it.
+  void _persistSession(Map<String, dynamic> patch) {
+    _settings = {..._settings, ...patch};
+    unawaited(
+      _backend
+          .call('set_settings', {'patch': patch})
+          .then((r) => _settings = r)
+          .catchError((_) => _settings),
+    );
+  }
+
+  void _persistSelection(String? path, int page) {
+    _persistSession({
+      'last_selected_path': path ?? '',
+      'last_selected_page': page,
+    });
+  }
+
+  Future<void> _restoreSession() async {
+    final path = '${_settings['last_selected_path'] ?? ''}';
+    final page = (_settings['last_selected_page'] as num?)?.toInt() ?? 1;
+    if (path.isNotEmpty) {
+      // Ignore gracefully if the book/folder no longer exists.
+      for (final row in _archiveFiles) {
+        if (row['path'] == path) {
+          _selectedBook = row;
+          break;
+        }
+      }
+    }
+    final query = '${_settings['last_query'] ?? ''}'.trim();
+    if (query.isEmpty) return;
+    _searchController.text = query;
+    _searchController.selection = TextSelection.collapsed(offset: query.length);
+    await _doSearch(record: false);
+    if (!mounted || path.isEmpty) return;
+    final i = _results.indexWhere(
+      (r) => r['path'] == path && (r['page'] as num?)?.toInt() == page,
+    );
+    if (i >= 0) setState(() => _selectedResultIndex = i);
+  }
+
+  void _selectResult(int i) {
+    setState(() => _selectedResultIndex = i);
+    _persistSelection(
+      '${_results[i]['path'] ?? ''}',
+      (_results[i]['page'] as num?)?.toInt() ?? 1,
+    );
+  }
+
+  void _selectBook(Map<String, dynamic>? book, {int page = 1}) {
+    setState(() => _selectedBook = book);
+    _persistSelection(book?['path'] as String?, page);
+  }
+
   // ------------------------------------------------------------- search
   void _onSearchChanged(String value) {
     _searchDebounce?.cancel();
@@ -514,6 +574,9 @@ class _OcrAppState extends State<OcrApp> {
 
   Future<void> _doSearch({required bool record}) async {
     final query = _searchController.text.trim();
+    if (_settings['last_query'] != query) {
+      _persistSession({'last_query': query});
+    }
     if (query.isEmpty) {
       setState(() {
         _searchMode = false;
@@ -606,6 +669,7 @@ class _OcrAppState extends State<OcrApp> {
       _indexStatus = r;
       if ((_selectedBook?['path'] as String?)?.startsWith(folder) ?? false) {
         _selectedBook = null;
+        _persistSelection(null, 1);
       }
     });
     await _refreshArchive();
@@ -657,6 +721,8 @@ class _OcrAppState extends State<OcrApp> {
         _searchController.clear();
         _selectedBook = (r['book'] as Map?)?.cast<String, dynamic>();
       });
+      _persistSession({'last_query': ''});
+      _persistSelection(_selectedBook?['path'] as String?, 1);
       await _refreshArchive();
     } catch (e) {
       if (mounted) {
@@ -1277,19 +1343,23 @@ class _OcrAppState extends State<OcrApp> {
           tokens: t,
           result: _results[i],
           selected: _selectedResultIndex == i,
-          onSelect: () => setState(() => _selectedResultIndex = i),
+          onSelect: () => _selectResult(i),
           onOpen: () => unawaited(_openResultPdf(i)),
-          onText: () => _openViewer(
-            fileId: (_results[i]['file_id'] as num).toInt(),
-            page: (_results[i]['page'] as num).toInt(),
-            query: _query,
-          ),
+          onText: () {
+            _selectResult(i);
+            _openViewer(
+              fileId: (_results[i]['file_id'] as num).toInt(),
+              page: (_results[i]['page'] as num).toInt(),
+              query: _query,
+            );
+          },
         ),
       ),
     );
   }
 
   Future<void> _openResultPdf(int i) async {
+    _selectResult(i);
     setState(() => _statusText = tr('openingFile'));
     try {
       await _backend.call('open_pdf_at_page', {
@@ -1328,13 +1398,16 @@ class _OcrAppState extends State<OcrApp> {
           borderRadius: BorderRadius.circular(16),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: () => setState(() => _selectedBook = row),
-            onDoubleTap: () => unawaited(
-              _backend.call('open_pdf_at_page', {
-                'path': row['path'],
-                'page': 1,
-              }),
-            ),
+            onTap: () => _selectBook(row),
+            onDoubleTap: () {
+              _selectBook(row);
+              unawaited(
+                _backend.call('open_pdf_at_page', {
+                  'path': row['path'],
+                  'page': 1,
+                }),
+              );
+            },
             child: Container(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
               decoration: BoxDecoration(
@@ -1404,7 +1477,7 @@ class _OcrAppState extends State<OcrApp> {
               IconButton(
                 tooltip: tr('close'),
                 icon: Icon(Icons.close, color: t.textMuted),
-                onPressed: () => setState(() => _selectedBook = null),
+                onPressed: () => _selectBook(null),
               ),
             ],
           ),
@@ -1500,7 +1573,7 @@ class _OcrAppState extends State<OcrApp> {
       'source': book['path'],
     });
     if (!mounted) return;
-    setState(() => _selectedBook = null);
+    _selectBook(null);
     await _refreshArchive();
   }
 
