@@ -11,6 +11,7 @@
 /// design (glassy header, history only on submit, folder-icon gradient
 /// chips, clear-all pinned).
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -1435,6 +1436,8 @@ class _OcrAppState extends State<OcrApp> {
       context: _navKey.currentContext!,
       builder: (ctx) => _TextViewerDialog(
         tokens: t,
+        backend: _backend,
+        filePath: '${file['path']}',
         title: '${file['title'] ?? file['path']}',
         pages: pages,
         initialPage: page,
@@ -1644,6 +1647,8 @@ Widget _highlightedSnippet(Tokens t, String text, int maxLines) {
 /// opens scrolled to the requested page.
 class _TextViewerDialog extends StatefulWidget {
   final Tokens tokens;
+  final BackendClient backend;
+  final String filePath;
   final String title;
   final List<Map<String, dynamic>> pages;
   final int initialPage;
@@ -1651,6 +1656,8 @@ class _TextViewerDialog extends StatefulWidget {
   final ValueChanged<int> onOpenFile;
   const _TextViewerDialog({
     required this.tokens,
+    required this.backend,
+    required this.filePath,
     required this.title,
     required this.pages,
     required this.initialPage,
@@ -1665,7 +1672,101 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   final _pageKeys = <int, GlobalKey>{};
   final _listKey = GlobalKey();
   final _scrollController = ScrollController();
+  // Preview futures cached per page so rebuilds never refetch; a
+  // future is only created when ListView.builder builds that page's
+  // section, so huge books don't render every page up front.
+  final _previews = <int, Future<Uint8List?>>{};
   late int _currentPage;
+
+  Future<Uint8List?> _previewFor(int page) {
+    return _previews.putIfAbsent(page, () async {
+      try {
+        final r = await widget.backend.call('page_preview', {
+          'path': widget.filePath,
+          'page': page,
+        });
+        final b64 = r['image_base64'] as String?;
+        if (b64 == null || b64.isEmpty) return null;
+        return base64Decode(b64);
+      } catch (_) {
+        return null; // preview is best-effort; hide silently
+      }
+    });
+  }
+
+  void _showPreviewLarge(int page, Uint8List bytes) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              maxScale: 5,
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+            PositionedDirectional(
+              top: 4,
+              end: 4,
+              child: IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: tr('close'),
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pagePreview(int page) {
+    final t = widget.tokens;
+    return FutureBuilder<Uint8List?>(
+      future: _previewFor(page),
+      builder: (ctx, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return Container(
+            height: 220,
+            alignment: Alignment.center,
+            child: SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: t.accent,
+              ),
+            ),
+          );
+        }
+        final bytes = snap.data;
+        if (bytes == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: GestureDetector(
+            onTap: () => _showPreviewLarge(page, bytes),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border.all(color: t.cardBorder),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 500),
+                  child: Image.memory(
+                    bytes,
+                    width: double.infinity,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   void initState() {
@@ -1735,14 +1836,8 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
       ..sort((a, b) => b.length.compareTo(a.length));
   }
 
-  TextSpan _highlight(String text) {
+  TextSpan _highlight(String text, TextStyle style) {
     final t = widget.tokens;
-    final style = TextStyle(
-      fontFamily: 'Vazirmatn',
-      fontSize: 15,
-      height: 2.0,
-      color: t.textBody,
-    );
     final terms = _terms;
     if (terms.isEmpty) return TextSpan(text: text, style: style);
     final re = RegExp(terms.map(RegExp.escape).join('|'));
@@ -1761,6 +1856,46 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     }
     if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
     return TextSpan(style: style, children: spans);
+  }
+
+  /// Page text with the original's rhythm: stored text is plain (no
+  /// heading metadata), so a short first line is treated as the
+  /// page heading — bold and a step larger, like the source file.
+  /// Line breaks / paragraph spacing of the rest are preserved, and
+  /// search highlighting works inside the heading too.
+  TextSpan _pageText(String text) {
+    final t = widget.tokens;
+    final body = TextStyle(
+      fontFamily: 'Vazirmatn',
+      fontSize: 15,
+      height: 2.0,
+      color: t.textBody,
+    );
+    final lines = text.split('\n');
+    final firstIdx = lines.indexWhere((l) => l.trim().isNotEmpty);
+    if (firstIdx < 0) return TextSpan(text: text, style: body);
+    final heading = lines[firstIdx].trim();
+    if (heading.length > 90 || lines.length - firstIdx < 2) {
+      return _highlight(text, body);
+    }
+    final headingStyle = TextStyle(
+      fontFamily: 'Vazirmatn',
+      fontSize: 18.5,
+      height: 1.7,
+      fontWeight: FontWeight.w700,
+      color: t.textPrimary,
+    );
+    final rest = lines.sublist(firstIdx + 1).join('\n');
+    return TextSpan(
+      style: body,
+      children: [
+        _highlight(heading, headingStyle),
+        if (rest.trim().isNotEmpty) ...[
+          const TextSpan(text: '\n'),
+          _highlight(rest, body),
+        ],
+      ],
+    );
   }
 
   @override
@@ -1841,8 +1976,9 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                         ],
                       ),
                       const SizedBox(height: 6),
+                      _pagePreview(page),
                       SelectableText.rich(
-                        _highlight('${p['text']}'),
+                        _pageText('${p['text']}'),
                         textAlign: L10n.en ? TextAlign.left : TextAlign.right,
                         textDirection: L10n.dir,
                       ),
