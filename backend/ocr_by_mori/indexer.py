@@ -47,6 +47,14 @@ class Indexer:
         self._thread: threading.Thread | None = None
         self._watcher = None
         self._last_rescan = 0.0
+        # Live per-page progress of the file being indexed now, so the
+        # UI can show a real percentage + stage for one big file
+        # instead of an empty bar until the whole file finishes.
+        self.current_file = ""
+        self.current_page = 0
+        self.current_pages = 0
+        self.stage = ""
+        self._last_page_emit = 0.0
 
     # ---------- lifecycle ----------
     def start(self) -> None:
@@ -167,11 +175,30 @@ class Indexer:
         file_id = row["id"]
         self.index.set_status(file_id, "indexing")
         self._emit("file_start", {"path": path})
+        self.current_file = Path(path).name
+        self.current_page = 0
+        self.current_pages = 0
+        self.stage = ""
+        self._report_progress()
+
+        def _on_page(page: int, pages: int) -> None:
+            self.current_page = page
+            self.current_pages = pages
+            now = time.time()
+            if now - self._last_page_emit >= 0.25 or page >= pages:
+                self._last_page_emit = now
+                self._report_progress()
+
+        def _on_stage(stage: str) -> None:
+            self.stage = stage
+            self._report_progress()
+
         try:
             st = Path(path).stat()
             page_texts, used_ocr = engine.extract_texts(
                 Path(path),
-                status_cb=lambda _s: None,
+                progress_cb=_on_page,
+                status_cb=_on_stage,
             )
             self.index.store_indexed_text(
                 file_id,
@@ -191,6 +218,12 @@ class Indexer:
         except Exception as exc:  # noqa: BLE001
             self.index.set_status(file_id, "error", str(exc)[:500])
             self._emit("file_error", {"path": path, "error": str(exc)[:200]})
+        finally:
+            self.current_file = ""
+            self.current_page = 0
+            self.current_pages = 0
+            self.stage = ""
+            self._report_progress()
 
     # ---------- folder watcher (best effort) ----------
     def _start_watcher(self) -> None:
