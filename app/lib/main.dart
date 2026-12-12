@@ -24,10 +24,221 @@ void main(List<String> args) {
   runApp(OcrApp(startDark: args.contains('--dark')));
 }
 
-String fa(Object? value) => '$value'.replaceAllMapped(
-  RegExp(r'[0-9]'),
-  (m) => '۰۱۲۳۴۵۶۷۸۹'[int.parse(m.group(0)!)],
-);
+/// Persian digits in fa mode, Latin digits in en mode.
+String fa(Object? value) => L10n.en
+    ? '$value'
+    : '$value'.replaceAllMapped(
+        RegExp(r'[0-9]'),
+        (m) => '۰۱۲۳۴۵۶۷۸۹'[int.parse(m.group(0)!)],
+      );
+
+/// Lightweight in-file localisation: fa (default, RTL) / en (LTR).
+/// [lang] is set from persisted settings at boot and by the Settings
+/// language selector; the whole app rebuilds on switch, no restart.
+class L10n {
+  static String lang = 'fa';
+  static bool get en => lang == 'en';
+  static TextDirection get dir => en ? TextDirection.ltr : TextDirection.rtl;
+
+  static String t(String key, [Map<String, Object?> args = const {}]) {
+    var out = (en ? _en : _fa)[key] ?? _fa[key] ?? key;
+    args.forEach((k, v) => out = out.replaceAll('{$k}', '$v'));
+    return out;
+  }
+
+  static const _fa = <String, String>{
+    'convertingPage': 'در حال تبدیل… صفحهٔ {done} از {total}',
+    'backendClosed': 'موتور برنامه بسته شد.',
+    'pickSourceFolder': 'پوشهٔ منبع را انتخاب کنید',
+    'pickFile': 'انتخاب فایل',
+    'preparing': 'در حال آماده‌سازی…',
+    'convertDone': 'تبدیل کامل شد ✓',
+    'errorPrefix': 'خطا: {e}',
+    'convertError': 'خطا در تبدیل\n{e}',
+    'no': 'نه',
+    'yes': 'بله',
+    'error': 'خطا',
+    'ok': 'باشه',
+    'engineStartFailed': 'موتور برنامه شروع نشد.\n{e}',
+    'lightTheme': 'تم روشن',
+    'darkTheme': 'تم تیره',
+    'settings': 'تنظیمات',
+    'searchHint': 'جستجو در همهٔ فایل‌ها…',
+    'history': 'تاریخچه',
+    'clearAll': 'پاک کردن همه',
+    'noFolder': 'پوشه‌ای اضافه نشده',
+    'convertFile': 'تبدیل فایل',
+    'addFolder': '+ پوشه',
+    'resume': 'ادامه',
+    'pause': 'توقف',
+    'indexingPaused': 'متوقف شد — {done} از {total} فایل نمایه شد',
+    'indexingProgress': 'در حال نمایه‌سازی… {done} از {total} فایل',
+    'nothingFound': 'چیزی پیدا نشد.',
+    'openingFile': 'در حال باز کردن فایل…',
+    'openFailed': 'فایل باز نشد: {e}',
+    'archiveEmpty':
+        'هنوز فایلی نمایه نشده است.\nپوشهٔ منبع را اضافه کنید، یا یک فایل PDF را روی پنجره رها کنید.',
+    'pages': '{n} صفحه',
+    'indexing': 'در حال نمایه‌سازی…',
+    'indexError': 'خطا در نمایه‌سازی',
+    'indexPending': 'در انتظار نمایه‌سازی',
+    'close': 'بستن',
+    'downloadEpub': 'دانلود EPUB',
+    'searchablePdf': 'PDF قابل‌جستجو',
+    'showText': 'نمایش متن',
+    'copyText': 'کپی متن',
+    'openFolder': 'باز کردن پوشه',
+    'deleteFromArchive': 'حذف از آرشیو',
+    'textCopied': 'متن کپی شد ✓',
+    'delete': 'حذف',
+    'deleteConfirm': '«{title}» از آرشیو حذف شود؟',
+    'noTextYet': 'هنوز متنی برای این فایل استخراج نشده است.',
+    'text': 'متن',
+    'page': 'صفحهٔ {n}',
+    'openFile': 'باز کردن فایل',
+    'downloadingEnginePct': 'در حال دانلود موتور… {n}٪',
+    'downloadingUpdatePct': 'در حال دانلود به‌روزرسانی… {n}٪',
+    'tokenSaved': 'توکن ذخیره شد ✓',
+    'checking': 'در حال بررسی…',
+    'update': 'به‌روزرسانی',
+    'appUpdateOffer': 'نسخهٔ {v} برنامه منتشر شده است.\nدانلود و نصب شود؟',
+    'appUpdateOpenPage':
+        'نسخهٔ {v} برنامه منتشر شده است.\nصفحهٔ انتشار باز شود؟',
+    'updateDownloadFailed': 'دانلود به‌روزرسانی ناموفق بود: {e}',
+    'downloadingEngine': 'در حال دانلود موتور…',
+    'engineUpdateError': 'خطا در آپدیت موتور: {e}',
+    'appVersionSection': 'نسخهٔ برنامه',
+    'appVersionLine': 'نسخهٔ برنامه: {v}',
+    'checkAppUpdate': 'بررسی به‌روزرسانی برنامه',
+    'engineSection': 'موتور کتاب (Ketab OCR)',
+    'engineVersionLine': 'موتور Ketab OCR نسخهٔ: {v}',
+    'readerModelLine': 'مدل خواننده: {v}',
+    'checkEngineUpdate': 'بررسی آپدیت موتور',
+    'updateEngine': 'آپدیت موتور',
+    'supportSection': 'پشتیبانی و ساپورت',
+    'sendEmail': 'ارسال ایمیل',
+    'copy': 'کپی',
+    'appearanceSection': 'ظاهر',
+    'light': 'روشن',
+    'dark': 'تیره',
+    'autoUpdate': 'به‌روزرسانی خودکار (روزانه ساعت ۰۹:۰۰، بی‌صدا)',
+    'tokenSection': 'توکن GitHub (برای به‌روزرسانی)',
+    'tokenHint': 'ghp_… یا github_pat_… (فقط خواندن)',
+    'saveToken': 'ذخیرهٔ توکن',
+    'tokenHelp':
+        'مخزن خصوصی است؛ بدون توکن، بررسی نسخهٔ برنامه ممکن نیست.\n'
+        'توکن را از github.com ← Settings ← Developer settings ←\n'
+        'Personal access tokens بسازید (فقط خواندن، همین مخزن).',
+    'repoLine': 'مخزن: github.com/{repo}',
+    'languageSection': 'زبان / Language',
+  };
+
+  static const _en = <String, String>{
+    'convertingPage': 'Converting… page {done} of {total}',
+    'backendClosed': 'The app engine has closed.',
+    'pickSourceFolder': 'Choose the source folder',
+    'pickFile': 'Choose a file',
+    'preparing': 'Preparing…',
+    'convertDone': 'Conversion complete ✓',
+    'errorPrefix': 'Error: {e}',
+    'convertError': 'Conversion error\n{e}',
+    'no': 'No',
+    'yes': 'Yes',
+    'error': 'Error',
+    'ok': 'OK',
+    'engineStartFailed': 'The app engine failed to start.\n{e}',
+    'lightTheme': 'Light theme',
+    'darkTheme': 'Dark theme',
+    'settings': 'Settings',
+    'searchHint': 'Search all files…',
+    'history': 'History',
+    'clearAll': 'Clear all',
+    'noFolder': 'No folder added',
+    'convertFile': 'Convert file',
+    'addFolder': '+ Folder',
+    'resume': 'Resume',
+    'pause': 'Pause',
+    'indexingPaused': 'Paused — {done} of {total} files indexed',
+    'indexingProgress': 'Indexing… {done} of {total} files',
+    'nothingFound': 'Nothing found.',
+    'openingFile': 'Opening file…',
+    'openFailed': 'Could not open the file: {e}',
+    'archiveEmpty':
+        'No files indexed yet.\nAdd a source folder, or drop a PDF file onto the window.',
+    'pages': '{n} pages',
+    'indexing': 'Indexing…',
+    'indexError': 'Indexing error',
+    'indexPending': 'Waiting to be indexed',
+    'close': 'Close',
+    'downloadEpub': 'Download EPUB',
+    'searchablePdf': 'Searchable PDF',
+    'showText': 'Show text',
+    'copyText': 'Copy text',
+    'openFolder': 'Open folder',
+    'deleteFromArchive': 'Delete from archive',
+    'textCopied': 'Text copied ✓',
+    'delete': 'Delete',
+    'deleteConfirm': 'Delete “{title}” from the archive?',
+    'noTextYet': 'No text has been extracted for this file yet.',
+    'text': 'Text',
+    'page': 'Page {n}',
+    'openFile': 'Open file',
+    'downloadingEnginePct': 'Downloading engine… {n}%',
+    'downloadingUpdatePct': 'Downloading update… {n}%',
+    'tokenSaved': 'Token saved ✓',
+    'checking': 'Checking…',
+    'update': 'Update',
+    'appUpdateOffer':
+        'Version {v} of the app has been released.\nDownload and install it?',
+    'appUpdateOpenPage':
+        'Version {v} of the app has been released.\nOpen the release page?',
+    'updateDownloadFailed': 'Downloading the update failed: {e}',
+    'downloadingEngine': 'Downloading engine…',
+    'engineUpdateError': 'Engine update error: {e}',
+    'appVersionSection': 'App version',
+    'appVersionLine': 'App version: {v}',
+    'checkAppUpdate': 'Check for app updates',
+    'engineSection': 'Ketab engine (Ketab OCR)',
+    'engineVersionLine': 'Ketab OCR engine version: {v}',
+    'readerModelLine': 'Reader model: {v}',
+    'checkEngineUpdate': 'Check for engine updates',
+    'updateEngine': 'Update engine',
+    'supportSection': 'Support',
+    'sendEmail': 'Send email',
+    'copy': 'Copy',
+    'appearanceSection': 'Appearance',
+    'light': 'Light',
+    'dark': 'Dark',
+    'autoUpdate': 'Automatic updates (daily at 09:00, silent)',
+    'tokenSection': 'GitHub token (for updates)',
+    'tokenHint': 'ghp_… or github_pat_… (read-only)',
+    'saveToken': 'Save token',
+    'tokenHelp':
+        'The repository is private; without a token, checking the app version is not possible.\n'
+        'Create the token at github.com → Settings → Developer settings →\n'
+        'Personal access tokens (read-only, this repository only).',
+    'repoLine': 'Repository: github.com/{repo}',
+    'languageSection': 'زبان / Language',
+  };
+}
+
+/// Short alias used across the UI.
+String tr(String key, [Map<String, Object?> args = const {}]) =>
+    L10n.t(key, args);
+
+/// Backend convert-status lines are fixed Persian strings; translate
+/// the known ones for en mode (anything else passes through as-is).
+String backendText(String text) {
+  if (!L10n.en) return text;
+  const known = <String, String>{
+    'در حال آماده‌سازی موتور…': 'Preparing the engine…',
+    'در حال دانلود مدل‌ها (فقط بار اول)…':
+        'Downloading models (first time only)…',
+    'متن آمادهٔ فایل خوانده شد': 'Read the file’s embedded text',
+    'در حال خواندن صفحات…': 'Reading pages…',
+  };
+  return known[text] ?? text;
+}
 
 const _hitStart = '\u0001';
 const _hitEnd = '\u0002';
@@ -79,6 +290,10 @@ class OcrApp extends StatefulWidget {
 
 class _OcrAppState extends State<OcrApp> {
   final _backend = BackendClient();
+  // Dialogs must use a context below MaterialApp; this state's own
+  // context is above it, so showDialog silently failed (viewer,
+  // settings and confirms never opened).
+  final _navKey = GlobalKey<NavigatorState>();
   final _searchController = TextEditingController();
   bool _dark = false;
   bool _ready = false;
@@ -130,6 +345,7 @@ class _OcrAppState extends State<OcrApp> {
       await _backend.start();
       _ping = await _backend.call('ping');
       _settings = await _backend.call('get_settings');
+      L10n.lang = _settings['language'] == 'en' ? 'en' : 'fa';
       if (mounted && !widget.startDark) {
         setState(() => _dark = _settings['theme'] == 'dark');
       }
@@ -177,20 +393,23 @@ class _OcrAppState extends State<OcrApp> {
       case 'index_event':
         if (!_searchMode) unawaited(_refreshArchive(throttled: true));
       case 'convert_status':
-        setState(() => _statusText = '${e.data['text'] ?? ''}');
+        setState(() => _statusText = backendText('${e.data['text'] ?? ''}'));
       case 'convert_progress':
         final done = (e.data['done'] as num?)?.toInt() ?? 0;
         final total = (e.data['total'] as num?)?.toInt() ?? 0;
         setState(() {
           _convertProgress = total > 0 ? done / total : null;
-          _statusText = 'در حال تبدیل… صفحهٔ ${fa(done)} از ${fa(total)}';
+          _statusText = tr('convertingPage', {
+            'done': fa(done),
+            'total': fa(total),
+          });
         });
       case 'auto_update_ready':
         // Silent update installed; the updater script relaunches us.
         exit(0);
       case 'backend_dead':
         if (_ready) {
-          setState(() => _statusText = 'موتور برنامه بسته شد.');
+          setState(() => _statusText = tr('backendClosed'));
         }
     }
   }
@@ -219,7 +438,7 @@ class _OcrAppState extends State<OcrApp> {
     await _refreshArchive();
     if (!mounted) return;
     setState(() {
-      _folders = (folders['folders'] as List).cast<String>();
+      _folders = (folders['folders'] as List).cast<String>().toSet().toList();
       _history = (history['history'] as List).cast<Map<String, dynamic>>();
       _indexStatus = status;
     });
@@ -279,39 +498,43 @@ class _OcrAppState extends State<OcrApp> {
   }
 
   Future<void> _clearHistory() async {
-    if (!await _confirm('پاک کردن تاریخچه', 'همهٔ جستجوهای قبلی پاک شوند؟')) {
-      return;
+    // No confirm dialog: Mori reported the button looked dead.
+    setState(() => _history = []);
+    try {
+      await _backend.call('history_clear');
+    } catch (e) {
+      if (mounted) _showError('$e');
     }
-    await _backend.call('history_clear');
-    if (mounted) setState(() => _history = []);
   }
 
   // ------------------------------------------------------------ folders
   Future<void> _addFolder() async {
     final path = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: 'پوشهٔ منبع را انتخاب کنید',
+      dialogTitle: tr('pickSourceFolder'),
     );
     if (path == null) return;
     final r = await _backend.call('add_folder', {'path': path});
     if (!mounted) return;
     setState(() {
-      _folders = (r['folders'] as List).cast<String>();
+      _folders = (r['folders'] as List).cast<String>().toSet().toList();
       _indexStatus = r;
     });
     await _refreshArchive();
   }
 
   Future<void> _removeFolder(String folder) async {
-    if (!await _confirm(
-      'حذف پوشه',
-      'پوشهٔ «$folder» و همهٔ فایل‌های نمایه‌شدهٔ آن از جستجو حذف شوند؟',
-    )) {
+    // No confirm dialog (looked dead on Windows); remove immediately.
+    setState(() => _folders = _folders.where((f) => f != folder).toList());
+    final Map<String, dynamic> r;
+    try {
+      r = await _backend.call('remove_folder', {'path': folder});
+    } catch (e) {
+      if (mounted) _showError('$e');
       return;
     }
-    final r = await _backend.call('remove_folder', {'path': folder});
     if (!mounted) return;
     setState(() {
-      _folders = (r['folders'] as List).cast<String>();
+      _folders = (r['folders'] as List).cast<String>().toSet().toList();
       _indexStatus = r;
       if ((_selectedBook?['path'] as String?)?.startsWith(folder) ?? false) {
         _selectedBook = null;
@@ -331,7 +554,7 @@ class _OcrAppState extends State<OcrApp> {
   // ---------------------------------------------------------- conversion
   Future<void> _pickFile() async {
     final picked = await FilePicker.platform.pickFiles(
-      dialogTitle: 'انتخاب فایل',
+      dialogTitle: tr('pickFile'),
       type: FileType.custom,
       allowedExtensions: [
         'pdf',
@@ -354,14 +577,14 @@ class _OcrAppState extends State<OcrApp> {
       _converting = true;
       _selectedBook = null;
       _convertProgress = 0;
-      _statusText = 'در حال آماده‌سازی…';
+      _statusText = tr('preparing');
     });
     try {
       final r = await _backend.call('convert_file', {'path': path});
       if (!mounted) return;
       setState(() {
         _convertProgress = 1;
-        _statusText = 'تبدیل کامل شد ✓';
+        _statusText = tr('convertDone');
         _searchMode = false;
         _searchController.clear();
         _selectedBook = (r['book'] as Map?)?.cast<String, dynamic>();
@@ -371,9 +594,9 @@ class _OcrAppState extends State<OcrApp> {
       if (mounted) {
         setState(() {
           _convertProgress = 0;
-          _statusText = 'خطا: $e';
+          _statusText = tr('errorPrefix', {'e': e});
         });
-        _showError('خطا در تبدیل\n$e');
+        _showError(tr('convertError', {'e': e}));
       }
     } finally {
       if (mounted) setState(() => _converting = false);
@@ -391,20 +614,20 @@ class _OcrAppState extends State<OcrApp> {
   // ------------------------------------------------------------- helpers
   Future<bool> _confirm(String title, String body) async {
     final ok = await showDialog<bool>(
-      context: context,
+      context: _navKey.currentContext!,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: AlertDialog(
           title: Text(title),
           content: Text(body),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('نه'),
+              child: Text(tr('no')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('بله'),
+              child: Text(tr('yes')),
             ),
           ],
         ),
@@ -415,16 +638,16 @@ class _OcrAppState extends State<OcrApp> {
 
   void _showError(String message) {
     showDialog<void>(
-      context: context,
+      context: _navKey.currentContext!,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: AlertDialog(
-          title: const Text('خطا'),
+          title: Text(tr('error')),
           content: Text(message),
           actions: [
             FilledButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('باشه'),
+              child: Text(tr('ok')),
             ),
           ],
         ),
@@ -435,6 +658,7 @@ class _OcrAppState extends State<OcrApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navKey,
       debugShowCheckedModeBanner: false,
       title: 'OCR by Mori',
       theme: ThemeData(
@@ -453,7 +677,7 @@ class _OcrAppState extends State<OcrApp> {
         ),
       ),
       home: Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: Scaffold(body: _body()),
       ),
     );
@@ -466,7 +690,7 @@ class _OcrAppState extends State<OcrApp> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              'موتور برنامه شروع نشد.\n$_fatalError',
+              tr('engineStartFailed', {'e': _fatalError}),
               textAlign: TextAlign.center,
               style: TextStyle(color: t.textPrimary, fontSize: 16),
             ),
@@ -485,7 +709,7 @@ class _OcrAppState extends State<OcrApp> {
               const CircularProgressIndicator(),
               const SizedBox(height: 12),
               Text(
-                'در حال آماده‌سازی…',
+                tr('preparing'),
                 style: TextStyle(color: t.textMuted, fontSize: 15),
               ),
             ],
@@ -571,13 +795,13 @@ class _OcrAppState extends State<OcrApp> {
           const Spacer(),
           _iconButton(
             _dark ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
-            tooltip: _dark ? 'تم روشن' : 'تم تیره',
+            tooltip: _dark ? tr('lightTheme') : tr('darkTheme'),
             onTap: () => _setTheme(!_dark),
           ),
           const SizedBox(width: 8),
           _iconButton(
             Icons.settings_outlined,
-            tooltip: 'تنظیمات',
+            tooltip: tr('settings'),
             onTap: _openSettings,
           ),
         ],
@@ -627,13 +851,13 @@ class _OcrAppState extends State<OcrApp> {
       ),
       child: TextField(
         controller: _searchController,
-        textAlign: TextAlign.right,
-        textDirection: TextDirection.rtl,
+        textAlign: L10n.en ? TextAlign.left : TextAlign.right,
+        textDirection: L10n.dir,
         style: TextStyle(fontSize: 17, color: t.textPrimary),
         decoration: InputDecoration(
-          hintText: 'جستجو در همهٔ فایل‌ها…',
+          hintText: tr('searchHint'),
           hintStyle: TextStyle(color: t.textMuted, fontSize: 17),
-          hintTextDirection: TextDirection.rtl,
+          hintTextDirection: L10n.dir,
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 18,
@@ -654,7 +878,7 @@ class _OcrAppState extends State<OcrApp> {
     return Row(
       children: [
         Text(
-          'تاریخچه',
+          tr('history'),
           style: TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w700,
@@ -669,7 +893,7 @@ class _OcrAppState extends State<OcrApp> {
               children: [
                 for (final h in _history)
                   Padding(
-                    padding: const EdgeInsets.only(left: 8),
+                    padding: const EdgeInsetsDirectional.only(end: 8),
                     child: _historyChip(
                       '${h['query']}',
                       active: h['query'] == _query && _searchMode,
@@ -736,7 +960,7 @@ class _OcrAppState extends State<OcrApp> {
               Icon(Icons.delete_outline, size: 15, color: red),
               const SizedBox(width: 6),
               Text(
-                'پاک کردن همه',
+                tr('clearAll'),
                 style: TextStyle(
                   fontSize: 14,
                   color: red,
@@ -760,12 +984,12 @@ class _OcrAppState extends State<OcrApp> {
               children: [
                 if (_folders.isEmpty)
                   Text(
-                    'پوشه‌ای اضافه نشده',
+                    tr('noFolder'),
                     style: TextStyle(fontSize: 13, color: t.textMuted),
                   ),
                 for (final folder in _folders)
                   Padding(
-                    padding: const EdgeInsets.only(left: 8),
+                    padding: const EdgeInsetsDirectional.only(end: 8),
                     child: _folderChip(folder),
                   ),
               ],
@@ -774,11 +998,14 @@ class _OcrAppState extends State<OcrApp> {
         ),
         const SizedBox(width: 8),
         _blueButton(
-          label: 'تبدیل فایل',
+          label: tr('convertFile'),
           onTap: _converting ? null : () => unawaited(_pickFile()),
         ),
         const SizedBox(width: 10),
-        _blueButton(label: '+ پوشه', onTap: () => unawaited(_addFolder())),
+        _blueButton(
+          label: tr('addFolder'),
+          onTap: () => unawaited(_addFolder()),
+        ),
       ],
     );
   }
@@ -838,45 +1065,7 @@ class _OcrAppState extends State<OcrApp> {
   }
 
   Widget _blueButton({required String label, VoidCallback? onTap}) {
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: onTap == null
-                  ? const [Color(0xFF93C5FD), Color(0xFFBFDBFE)]
-                  : Tokens.blueGradient,
-            ),
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF2563EB).withValues(alpha: 0.35),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    return _BlueButton(label: label, onTap: onTap);
   }
 
   Widget _indexingRow() {
@@ -886,7 +1075,7 @@ class _OcrAppState extends State<OcrApp> {
     return Row(
       children: [
         _blueButton(
-          label: paused ? 'ادامه' : 'توقف',
+          label: paused ? tr('resume') : tr('pause'),
           onTap: () => unawaited(_togglePause()),
         ),
         const SizedBox(width: 12),
@@ -896,8 +1085,14 @@ class _OcrAppState extends State<OcrApp> {
             children: [
               Text(
                 paused
-                    ? 'متوقف شد — ${fa(done)} از ${fa(total)} فایل نمایه شد'
-                    : 'در حال نمایه‌سازی… ${fa(done)} از ${fa(total)} فایل',
+                    ? tr('indexingPaused', {
+                        'done': fa(done),
+                        'total': fa(total),
+                      })
+                    : tr('indexingProgress', {
+                        'done': fa(done),
+                        'total': fa(total),
+                      }),
                 style: TextStyle(fontSize: 14, color: t.textBody),
               ),
               const SizedBox(height: 6),
@@ -970,8 +1165,8 @@ class _OcrAppState extends State<OcrApp> {
   Widget _resultsList() {
     if (_results.isEmpty) {
       return Align(
-        alignment: Alignment.topRight,
-        child: _emptyCard('چیزی پیدا نشد.'),
+        alignment: AlignmentDirectional.topStart,
+        child: _emptyCard(tr('nothingFound')),
       );
     }
     return ListView.separated(
@@ -983,12 +1178,7 @@ class _OcrAppState extends State<OcrApp> {
         result: _results[i],
         selected: _selectedResultIndex == i,
         onSelect: () => setState(() => _selectedResultIndex = i),
-        onOpen: () => unawaited(
-          _backend.call('open_pdf_at_page', {
-            'path': _results[i]['path'],
-            'page': _results[i]['page'],
-          }),
-        ),
+        onOpen: () => unawaited(_openResultPdf(i)),
         onText: () => _openViewer(
           fileId: (_results[i]['file_id'] as num).toInt(),
           page: (_results[i]['page'] as num).toInt(),
@@ -998,13 +1188,24 @@ class _OcrAppState extends State<OcrApp> {
     );
   }
 
+  Future<void> _openResultPdf(int i) async {
+    setState(() => _statusText = tr('openingFile'));
+    try {
+      await _backend.call('open_pdf_at_page', {
+        'path': _results[i]['path'],
+        'page': _results[i]['page'],
+      });
+      if (mounted) setState(() => _statusText = '');
+    } catch (e) {
+      if (mounted) _showError(tr('openFailed', {'e': e}));
+    }
+  }
+
   Widget _archiveList() {
     if (_archiveFiles.isEmpty) {
       return Align(
-        alignment: Alignment.topRight,
-        child: _emptyCard(
-          'هنوز فایلی نمایه نشده است.\nپوشهٔ منبع را اضافه کنید، یا یک فایل PDF را روی پنجره رها کنید.',
-        ),
+        alignment: AlignmentDirectional.topStart,
+        child: _emptyCard(tr('archiveEmpty')),
       );
     }
     return ListView.separated(
@@ -1015,10 +1216,10 @@ class _OcrAppState extends State<OcrApp> {
         final row = _archiveFiles[i];
         final status = row['status'];
         final sub = switch (status) {
-          'done' => '${fa(row['pages'] ?? 0)} صفحه',
-          'indexing' => 'در حال نمایه‌سازی…',
-          'error' => 'خطا در نمایه‌سازی',
-          _ => 'در انتظار نمایه‌سازی',
+          'done' => tr('pages', {'n': fa(row['pages'] ?? 0)}),
+          'indexing' => tr('indexing'),
+          'error' => tr('indexError'),
+          _ => tr('indexPending'),
         };
         final selected = _selectedBook?['id'] == row['id'];
         return Material(
@@ -1067,11 +1268,15 @@ class _OcrAppState extends State<OcrApp> {
   Widget _selectedBar(Map<String, dynamic> book) {
     final status = book['status'];
     final info = switch (status) {
-      'done' => '${fa(book['pages'] ?? 0)} صفحه',
-      'indexing' => 'در حال نمایه‌سازی…',
-      'error' =>
-        'خطا: ${'${book['error'] ?? ''}'.substring(0, ('${book['error'] ?? ''}'.length).clamp(0, 80))}',
-      _ => 'در انتظار نمایه‌سازی',
+      'done' => tr('pages', {'n': fa(book['pages'] ?? 0)}),
+      'indexing' => tr('indexing'),
+      'error' => tr('errorPrefix', {
+        'e': '${book['error'] ?? ''}'.substring(
+          0,
+          ('${book['error'] ?? ''}'.length).clamp(0, 80),
+        ),
+      }),
+      _ => tr('indexPending'),
     };
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
@@ -1083,13 +1288,24 @@ class _OcrAppState extends State<OcrApp> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '${book['title'] ?? book['path']}',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-              color: t.textPrimary,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${book['title'] ?? book['path']}',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: t.textPrimary,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: tr('close'),
+                icon: Icon(Icons.close, color: t.textMuted),
+                onPressed: () => setState(() => _selectedBook = null),
+              ),
+            ],
           ),
           const SizedBox(height: 2),
           Text(info, style: TextStyle(fontSize: 13, color: t.textMuted)),
@@ -1099,7 +1315,7 @@ class _OcrAppState extends State<OcrApp> {
             runSpacing: 8,
             children: [
               _blueButton(
-                label: 'دانلود EPUB',
+                label: tr('downloadEpub'),
                 onTap: book['epub'] == null
                     ? null
                     : () => unawaited(
@@ -1107,7 +1323,7 @@ class _OcrAppState extends State<OcrApp> {
                       ),
               ),
               _blueButton(
-                label: 'PDF قابل‌جستجو',
+                label: tr('searchablePdf'),
                 onTap: book['searchable_pdf'] == null
                     ? null
                     : () => unawaited(
@@ -1117,7 +1333,7 @@ class _OcrAppState extends State<OcrApp> {
                       ),
               ),
               _blueButton(
-                label: 'نمایش متن',
+                label: tr('showText'),
                 onTap: book['id'] == null
                     ? null
                     : () => _openViewer(
@@ -1126,13 +1342,13 @@ class _OcrAppState extends State<OcrApp> {
                       ),
               ),
               _blueButton(
-                label: 'کپی متن',
+                label: tr('copyText'),
                 onTap: (book['text_file'] == null && status != 'done')
                     ? null
                     : () => unawaited(_copyBookText(book)),
               ),
               _blueButton(
-                label: 'باز کردن پوشه',
+                label: tr('openFolder'),
                 onTap: () {
                   final p = '${book['epub'] ?? book['path']}';
                   final dir = p.substring(
@@ -1145,7 +1361,7 @@ class _OcrAppState extends State<OcrApp> {
                 },
               ),
               _blueButton(
-                label: 'حذف از آرشیو',
+                label: tr('deleteFromArchive'),
                 onTap: () => unawaited(_deleteBook(book)),
               ),
             ],
@@ -1171,12 +1387,13 @@ class _OcrAppState extends State<OcrApp> {
       return;
     }
     await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) setState(() => _statusText = 'متن کپی شد ✓');
+    if (mounted) setState(() => _statusText = tr('textCopied'));
   }
 
   Future<void> _deleteBook(Map<String, dynamic> book) async {
     final title = book['title'] ?? book['path'];
-    if (!await _confirm('حذف', '«$title» از آرشیو حذف شود؟')) return;
+    if (!await _confirm(tr('delete'), tr('deleteConfirm', {'title': title})))
+      return;
     await _backend.call('delete_book', {
       if (book['id'] != null) 'file_id': (book['id'] as num).toInt(),
       'source': book['path'],
@@ -1202,12 +1419,12 @@ class _OcrAppState extends State<OcrApp> {
     final pages = (r['pages'] as List).cast<Map<String, dynamic>>();
     if (!mounted) return;
     if (pages.isEmpty) {
-      _showError('هنوز متنی برای این فایل استخراج نشده است.');
+      _showError(tr('noTextYet'));
       return;
     }
     final file = (r['file'] as Map).cast<String, dynamic>();
     await showDialog<void>(
-      context: context,
+      context: _navKey.currentContext!,
       builder: (ctx) => _TextViewerDialog(
         tokens: t,
         title: '${file['title'] ?? file['path']}',
@@ -1229,7 +1446,7 @@ class _OcrAppState extends State<OcrApp> {
     _settings = await _backend.call('get_settings');
     if (!mounted) return;
     await showDialog<void>(
-      context: context,
+      context: _navKey.currentContext!,
       builder: (ctx) => _SettingsDialog(
         tokens: t,
         backend: _backend,
@@ -1240,15 +1457,25 @@ class _OcrAppState extends State<OcrApp> {
           await _setTheme(dark);
           if (mounted) setState(() {});
         },
+        onLanguage: (lang) async {
+          L10n.lang = lang;
+          if (mounted) setState(() {});
+          _settings = await _backend.call('set_settings', {
+            'patch': {'language': lang},
+          });
+        },
         onSettingsChanged: (s) => _settings = s,
         confirm: _confirm,
         showError: _showError,
       ),
     );
-    // Theme may have changed inside the dialog.
+    // Theme/language may have changed inside the dialog.
     if (mounted) {
       _settings = await _backend.call('get_settings');
-      setState(() => _dark = _settings['theme'] == 'dark');
+      setState(() {
+        _dark = _settings['theme'] == 'dark';
+        L10n.lang = _settings['language'] == 'en' ? 'en' : 'fa';
+      });
     }
   }
 }
@@ -1341,12 +1568,12 @@ class _ResultCardState extends State<_ResultCard> {
                     ),
                     TextButton(
                       onPressed: widget.onText,
-                      child: const Text('متن'),
+                      child: Text(tr('text')),
                     ),
                   ],
                 ),
                 Text(
-                  'صفحهٔ ${fa(r['page'])}',
+                  tr('page', {'n': fa(r['page'])}),
                   style: TextStyle(fontSize: 13, color: t.textMuted),
                 ),
                 const SizedBox(height: 8),
@@ -1386,8 +1613,8 @@ Widget _highlightedSnippet(Tokens t, String text, int maxLines) {
   }
   if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
   return RichText(
-    textAlign: TextAlign.right,
-    textDirection: TextDirection.rtl,
+    textAlign: L10n.en ? TextAlign.left : TextAlign.right,
+    textDirection: L10n.dir,
     maxLines: maxLines,
     overflow: TextOverflow.ellipsis,
     text: TextSpan(
@@ -1491,7 +1718,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   Widget build(BuildContext context) {
     final t = widget.tokens;
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: L10n.dir,
       child: AlertDialog(
         title: Text(
           widget.title,
@@ -1521,7 +1748,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                     const SizedBox(height: 10),
                     Divider(color: t.cardBorder, thickness: 1),
                     Text(
-                      'صفحهٔ ${fa(page)}',
+                      tr('page', {'n': fa(page)}),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -1531,8 +1758,8 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                     const SizedBox(height: 6),
                     SelectableText.rich(
                       _highlight('${p['text']}'),
-                      textAlign: TextAlign.right,
-                      textDirection: TextDirection.rtl,
+                      textAlign: L10n.en ? TextAlign.left : TextAlign.right,
+                      textDirection: L10n.dir,
                     ),
                   ],
                 );
@@ -1541,20 +1768,17 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: widget.onOpenFile,
-            child: const Text('باز کردن فایل'),
-          ),
+          TextButton(onPressed: widget.onOpenFile, child: Text(tr('openFile'))),
           TextButton(
             onPressed: () async {
               final text = widget.pages.map((p) => '${p['text']}').join('\n\n');
               await Clipboard.setData(ClipboardData(text: text));
             },
-            child: const Text('کپی متن'),
+            child: Text(tr('copyText')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('بستن'),
+            child: Text(tr('close')),
           ),
         ],
       ),
@@ -1572,6 +1796,7 @@ class _SettingsDialog extends StatefulWidget {
   final Map<String, dynamic> settings;
   final bool dark;
   final Future<void> Function(bool dark) onTheme;
+  final Future<void> Function(String lang) onLanguage;
   final void Function(Map<String, dynamic>) onSettingsChanged;
   final Future<bool> Function(String, String) confirm;
   final void Function(String) showError;
@@ -1582,6 +1807,7 @@ class _SettingsDialog extends StatefulWidget {
     required this.settings,
     required this.dark,
     required this.onTheme,
+    required this.onLanguage,
     required this.onSettingsChanged,
     required this.confirm,
     required this.showError,
@@ -1592,6 +1818,7 @@ class _SettingsDialog extends StatefulWidget {
 
 class _SettingsDialogState extends State<_SettingsDialog> {
   late bool _dark;
+  late String _lang;
   late bool _autoUpdate;
   late final TextEditingController _tokenController;
   String _appUpdateText = '';
@@ -1609,6 +1836,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   void initState() {
     super.initState();
     _dark = widget.dark;
+    _lang = L10n.lang;
     _autoUpdate = widget.settings['auto_update'] != false;
     _tokenController = TextEditingController(
       text: '${widget.settings['github_token'] ?? ''}',
@@ -1620,15 +1848,17 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         final total = (e.data['total'] as num?)?.toInt() ?? 0;
         setState(() {
           _engineProgress = total > 0 ? done / total : null;
-          _engineUpdateText =
-              'در حال دانلود موتور… ${fa(total > 0 ? (done / total * 100).round() : 0)}٪';
+          _engineUpdateText = tr('downloadingEnginePct', {
+            'n': fa(total > 0 ? (done / total * 100).round() : 0),
+          });
         });
       } else if (e.name == 'update_progress') {
         final done = (e.data['done'] as num?)?.toInt() ?? 0;
         final total = (e.data['total'] as num?)?.toInt() ?? 0;
         setState(
-          () => _appUpdateText =
-              'در حال دانلود به‌روزرسانی… ${fa(total > 0 ? (done / total * 100).round() : 0)}٪',
+          () => _appUpdateText = tr('downloadingUpdatePct', {
+            'n': fa(total > 0 ? (done / total * 100).round() : 0),
+          }),
         );
       }
     });
@@ -1654,13 +1884,13 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       'patch': {'github_token': _tokenController.text.trim()},
     });
     widget.onSettingsChanged(s);
-    if (mounted) setState(() => _appUpdateText = 'توکن ذخیره شد ✓');
+    if (mounted) setState(() => _appUpdateText = tr('tokenSaved'));
   }
 
   Future<void> _checkAppUpdates() async {
     setState(() {
       _checkingApp = true;
-      _appUpdateText = 'در حال بررسی…';
+      _appUpdateText = tr('checking');
     });
     try {
       final r = await widget.backend.call('check_updates', {'manual': true});
@@ -1675,7 +1905,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         await _offerAppUpdate(r);
       }
     } catch (e) {
-      if (mounted) setState(() => _appUpdateText = 'خطا: $e');
+      if (mounted) setState(() => _appUpdateText = tr('errorPrefix', {'e': e}));
     } finally {
       if (mounted) setState(() => _checkingApp = false);
     }
@@ -1685,8 +1915,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     final asset = (r['asset'] as Map?)?.cast<String, dynamic>();
     if (asset != null && asset['url'] != null) {
       final ok = await widget.confirm(
-        'به‌روزرسانی',
-        'نسخهٔ ${r['app_latest']} برنامه منتشر شده است.\nدانلود و نصب شود؟',
+        tr('update'),
+        tr('appUpdateOffer', {'v': r['app_latest']}),
       );
       if (!ok || !mounted) return;
       try {
@@ -1698,16 +1928,16 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           'path': dl['path'],
         });
         if (!mounted) return;
-        await widget.confirm('به‌روزرسانی', '${inst['message']}');
+        await widget.confirm(tr('update'), '${inst['message']}');
         exit(0);
       } catch (e) {
-        if (mounted) widget.showError('دانلود به‌روزرسانی ناموفق بود: $e');
+        if (mounted) widget.showError(tr('updateDownloadFailed', {'e': e}));
       }
       return;
     }
     final ok = await widget.confirm(
-      'به‌روزرسانی',
-      'نسخهٔ ${r['app_latest']} برنامه منتشر شده است.\nصفحهٔ انتشار باز شود؟',
+      tr('update'),
+      tr('appUpdateOpenPage', {'v': r['app_latest']}),
     );
     if (ok) {
       await widget.backend.call('open_url', {
@@ -1721,7 +1951,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   Future<void> _checkEngineUpdate() async {
     setState(() {
       _checkingEngine = true;
-      _engineUpdateText = 'در حال بررسی…';
+      _engineUpdateText = tr('checking');
     });
     try {
       final r = await widget.backend.call('check_engine_update');
@@ -1731,7 +1961,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         _engineUpdateText = '${r['text'] ?? ''}';
       });
     } catch (e) {
-      if (mounted) setState(() => _engineUpdateText = 'خطا: $e');
+      if (mounted)
+        setState(() => _engineUpdateText = tr('errorPrefix', {'e': e}));
     } finally {
       if (mounted) setState(() => _checkingEngine = false);
     }
@@ -1741,7 +1972,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     setState(() {
       _updatingEngine = true;
       _engineProgress = 0;
-      _engineUpdateText = 'در حال دانلود موتور…';
+      _engineUpdateText = tr('downloadingEngine');
     });
     try {
       final r = await widget.backend.call('update_engine');
@@ -1752,7 +1983,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       });
       await _loadEngineInfo();
     } catch (e) {
-      if (mounted) setState(() => _engineUpdateText = 'خطا در آپدیت موتور: $e');
+      if (mounted)
+        setState(() => _engineUpdateText = tr('engineUpdateError', {'e': e}));
     } finally {
       if (mounted) {
         setState(() {
@@ -1791,10 +2023,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         _engineInfo['model_version'] ?? widget.ping['model_version'];
     final engineUpdateAvailable = _engineInfo['update_available'] == true;
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: L10n.dir,
       child: AlertDialog(
         title: Text(
-          'تنظیمات',
+          tr('settings'),
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
@@ -1807,21 +2039,38 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // ---- language: فارسی / English ----
+                _section(tr('languageSection')),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'fa', label: Text('فارسی')),
+                    ButtonSegment(value: 'en', label: Text('English')),
+                  ],
+                  selected: {_lang},
+                  onSelectionChanged: (s) async {
+                    setState(() => _lang = s.first);
+                    L10n.lang = s.first;
+                    await widget.onLanguage(s.first);
+                    if (mounted) setState(() {});
+                  },
+                ),
                 // ---- section 1: app version (GitHub releases) ----
-                _section('نسخهٔ برنامه'),
-                _line('نسخهٔ برنامه: ${fa(widget.ping['app_version'])}'),
+                _section(tr('appVersionSection')),
+                _line(
+                  tr('appVersionLine', {'v': fa(widget.ping['app_version'])}),
+                ),
                 if (_appUpdateText.isNotEmpty) _line(_appUpdateText, size: 13),
                 Align(
-                  alignment: Alignment.centerRight,
+                  alignment: AlignmentDirectional.centerEnd,
                   child: FilledButton(
                     onPressed: _checkingApp ? null : _checkAppUpdates,
-                    child: const Text('بررسی به‌روزرسانی برنامه'),
+                    child: Text(tr('checkAppUpdate')),
                   ),
                 ),
                 // ---- section 2: Ketab OCR engine core ----
-                _section('موتور کتاب (Ketab OCR)'),
-                _line('موتور Ketab OCR نسخهٔ: ${fa(engineVersion)}'),
-                _line('مدل خواننده: ${fa(modelVersion)}', size: 13),
+                _section(tr('engineSection')),
+                _line(tr('engineVersionLine', {'v': fa(engineVersion)})),
+                _line(tr('readerModelLine', {'v': fa(modelVersion)}), size: 13),
                 if (_engineUpdateText.isNotEmpty)
                   _line(_engineUpdateText, size: 13),
                 if (_updatingEngine) ...[
@@ -1842,19 +2091,19 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       onPressed: (_checkingEngine || _updatingEngine)
                           ? null
                           : _checkEngineUpdate,
-                      child: const Text('بررسی آپدیت موتور'),
+                      child: Text(tr('checkEngineUpdate')),
                     ),
                     if (engineUpdateAvailable) ...[
                       const SizedBox(width: 8),
                       FilledButton(
                         onPressed: _updatingEngine ? null : _updateEngine,
-                        child: const Text('آپدیت موتور'),
+                        child: Text(tr('updateEngine')),
                       ),
                     ],
                   ],
                 ),
                 // ---- support ----
-                _section('پشتیبانی و ساپورت'),
+                _section(tr('supportSection')),
                 Row(
                   children: [
                     Expanded(
@@ -1867,22 +2116,22 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       onPressed: () => widget.backend.call('open_url', {
                         'url': 'mailto:${widget.ping['support_email']}',
                       }),
-                      child: const Text('ارسال ایمیل'),
+                      child: Text(tr('sendEmail')),
                     ),
                     TextButton(
                       onPressed: () => Clipboard.setData(
                         ClipboardData(text: '${widget.ping['support_email']}'),
                       ),
-                      child: const Text('کپی'),
+                      child: Text(tr('copy')),
                     ),
                   ],
                 ),
                 // ---- appearance ----
-                _section('ظاهر'),
+                _section(tr('appearanceSection')),
                 SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('روشن')),
-                    ButtonSegment(value: true, label: Text('تیره')),
+                  segments: [
+                    ButtonSegment(value: false, label: Text(tr('light'))),
+                    ButtonSegment(value: true, label: Text(tr('dark'))),
                   ],
                   selected: {_dark},
                   onSelectionChanged: (s) async {
@@ -1893,9 +2142,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text(
-                    'به‌روزرسانی خودکار (روزانه ساعت ۰۹:۰۰، بی‌صدا)',
-                  ),
+                  title: Text(tr('autoUpdate')),
                   value: _autoUpdate,
                   onChanged: (v) async {
                     setState(() => _autoUpdate = v ?? true);
@@ -1906,33 +2153,28 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                   },
                 ),
                 // ---- GitHub token (private repo release checks) ----
-                _section('توکن GitHub (برای به‌روزرسانی)'),
+                _section(tr('tokenSection')),
                 TextField(
                   controller: _tokenController,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
-                    hintText: 'ghp_… یا github_pat_… (فقط خواندن)',
+                  decoration: InputDecoration(
+                    hintText: tr('tokenHint'),
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Align(
-                  alignment: Alignment.centerRight,
+                  alignment: AlignmentDirectional.centerEnd,
                   child: FilledButton(
                     onPressed: _saveToken,
-                    child: const Text('ذخیرهٔ توکن'),
+                    child: Text(tr('saveToken')),
                   ),
                 ),
-                _line(
-                  'مخزن خصوصی است؛ بدون توکن، بررسی نسخهٔ برنامه ممکن نیست.\n'
-                  'توکن را از github.com ← Settings ← Developer settings ←\n'
-                  'Personal access tokens بسازید (فقط خواندن، همین مخزن).',
-                  size: 12,
-                ),
+                _line(tr('tokenHelp'), size: 12),
                 const SizedBox(height: 8),
-                _line('مخزن: github.com/${widget.ping['repo']}', size: 12),
+                _line(tr('repoLine', {'repo': widget.ping['repo']}), size: 12),
               ],
             ),
           ),
@@ -1940,9 +2182,82 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         actions: [
           FilledButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('بستن'),
+            child: Text(tr('close')),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Blue gradient button with a lively hover: lifts, brightens and
+/// deepens its shadow under the mouse (Mori: blue buttons felt dead).
+class _BlueButton extends StatefulWidget {
+  final String label;
+  final VoidCallback? onTap;
+  const _BlueButton({required this.label, required this.onTap});
+  @override
+  State<_BlueButton> createState() => _BlueButtonState();
+}
+
+class _BlueButtonState extends State<_BlueButton> {
+  bool _hover = false;
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    final hover = _hover && enabled;
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        transform: Matrix4.translationValues(0, hover ? -1.5 : 0, 0),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: !enabled
+                ? const [Color(0xFF93C5FD), Color(0xFFBFDBFE)]
+                : hover
+                ? const [Color(0xFF3B82F6), Color(0xFF60A5FA)]
+                : Tokens.blueGradient,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(
+                0xFF2563EB,
+              ).withValues(alpha: hover ? 0.55 : 0.35),
+              blurRadius: hover ? 16 : 10,
+              offset: Offset(0, hover ? 6 : 4),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: widget.onTap,
+            child: Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Align(
+                widthFactor: 1,
+                child: Text(
+                  widget.label,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
