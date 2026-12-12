@@ -554,29 +554,10 @@ class _OcrAppState extends State<OcrApp> {
   Widget _logo() {
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Text(
-            'OCR',
-            style: TextStyle(
-              fontFamily: 'ArchivoBlack',
-              fontSize: 28,
-              color: t.textPrimary,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            'by Mori',
-            style: TextStyle(
-              fontFamily: 'ArchivoBlack',
-              fontSize: 14,
-              color: t.accent,
-            ),
-          ),
-        ],
+      child: Image.asset(
+        t.dark ? 'assets/logo.png' : 'assets/logo_dark.png',
+        height: 42,
+        fit: BoxFit.contain,
       ),
     );
   }
