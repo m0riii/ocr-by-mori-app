@@ -1,0 +1,284 @@
+"""Ketab OCR engine wrapper: load models (bundled or downloaded once),
+convert a PDF / page images, and write the outputs next to the source file.
+
+Outputs (like Barg): EPUB 3 + HTML + searchable PDF (+ plain text file for
+the app's "copy text" action), saved next to the source PDF.
+"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+from .paths import app_data_dir, load_settings, resource_base
+
+MODEL_FILES = (
+    "models/v10.onnx",
+    "book/lines.onnx",
+    "book/layout.onnx",
+    "book/couplets.onnx",
+    "book/english.onnx",
+    "book/tables.onnx",
+)
+
+_models = None
+
+
+def _model_files_for(version: str) -> tuple[str, ...]:
+    return tuple(
+        f"models/{version}.onnx" if f.startswith("models/") else f
+        for f in MODEL_FILES
+    )
+
+
+def installed_model_version() -> str:
+    """Reader model version to load: the one downloaded by the in-app
+    engine update (settings), else the bundled MODEL_VERSION."""
+    from . import MODEL_VERSION
+
+    settings = load_settings()
+    return settings.get("model_version_installed") or MODEL_VERSION
+
+
+def user_model_dir() -> Path:
+    """Writable model dir for in-app engine updates (never install dir)."""
+    return app_data_dir() / "ketab_models"
+
+
+def bundled_model_dir() -> Path | None:
+    """Directory with the .onnx files to load, if present.
+
+    The user-data dir (in-app engine update) wins over the models
+    bundled next to the exe, so «آپدیت موتور» takes effect without
+    touching the install folder.
+    """
+    version = installed_model_version()
+    for base in (user_model_dir(), resource_base() / "ketab_models"):
+        if all((base / f).exists() for f in _model_files_for(version)):
+            return base
+    return None
+
+
+def reload_models() -> None:
+    """Drop the cached models; the next conversion/indexing reloads
+    them (after an in-app engine update) without restarting the app."""
+    global _models
+    _models = None
+
+
+def load_models(status_cb: Callable[[str], None] | None = None):
+    """Load (and cache) the Ketab OCR models.
+
+    Prefers the bundled models; otherwise downloads them once from the
+    Hugging Face Hub and caches them (needs internet that one time).
+    """
+    global _models
+    if _models is not None:
+        return _models
+    from ketab_ocr.book import load_models as _load
+
+    bundled = bundled_model_dir()
+    if bundled is not None:
+        if status_cb:
+            status_cb("در حال آماده‌سازی موتور…")
+        _models = _load(model_dir=bundled, version=installed_model_version())
+    else:
+        if status_cb:
+            status_cb("در حال دانلود مدل‌ها (فقط بار اول)…")
+        _models = _load()
+    return _models
+
+
+def count_pdf_pages(pdf_path: Path) -> int:
+    try:
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(str(pdf_path))
+        n = len(pdf)
+        pdf.close()
+        return n
+    except Exception:
+        return 0
+
+
+def _page_text(page) -> str:
+    """Plain text of one analysed page, in reading order.
+
+    Headings and footnotes are kept; running headers / page numbers are
+    skipped (the engine already tags them, we just don't print them).
+    """
+    chunks: list[str] = []
+    for line in page.in_order():
+        role = str(getattr(line, "role", "")).lower()
+        if "pagenum" in role or "page_number" in role or "header" in role:
+            continue
+        text = (line.text or "").strip()
+        if not text:
+            continue
+        if getattr(line, "start", False) and chunks:
+            chunks.append("")
+        chunks.append(text)
+    return "\n".join(chunks).strip()
+
+
+def _plain_text(pages) -> str:
+    """Plain text of the whole converted book."""
+    return "\n\n".join(t for t in (_page_text(p) for p in pages) if t) + "\n"
+
+
+def _embedded_texts(pdf_path: Path) -> list[str] | None:
+    """Embedded text per page, or None if any page is a scan / has no text.
+
+    Born-digital PDFs (e.g. accounting exports) index in seconds this way,
+    with no OCR model load at all.
+    """
+    import pypdfium2 as pdfium
+    from pypdfium2 import raw as pdfium_c
+
+    doc = pdfium.PdfDocument(str(pdf_path))
+    try:
+        texts: list[str] = []
+        for i in range(len(doc)):
+            page = doc[i]
+            width, height = page.get_size()
+            area = width * height
+            is_scan = False
+            try:
+                for obj in page.get_objects(
+                    filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=3
+                ):
+                    x0, y0, x1, y1 = obj.get_bounds()
+                    if (x1 - x0) * (y1 - y0) >= 0.8 * area:
+                        is_scan = True
+                        break
+            except Exception:
+                is_scan = False
+            textpage = page.get_textpage()
+            try:
+                text = textpage.get_text_range() if not is_scan else ""
+            finally:
+                textpage.close()
+            if is_scan or len(text.strip()) <= 20:
+                return None
+            texts.append(text.strip())
+        return texts
+    finally:
+        doc.close()
+
+
+def extract_texts(
+    src: Path,
+    *,
+    progress_cb: Callable[[int, int], None] | None = None,
+    status_cb: Callable[[str], None] | None = None,
+) -> tuple[list[str], bool]:
+    """Per-page plain text of a PDF / page image.
+
+    Returns (page_texts, used_ocr). Born-digital PDFs take the fast
+    embedded-text path (no model load); scans and images go through
+    Ketab OCR. `used_ocr` tells the caller which path was taken.
+    """
+    from ketab_ocr.book import convert
+
+    src = Path(src)
+    if src.suffix.lower() == ".pdf":
+        try:
+            embedded = _embedded_texts(src)
+        except Exception:
+            embedded = None
+        if embedded is not None:
+            if status_cb:
+                status_cb("متن آمادهٔ فایل خوانده شد")
+            return embedded, False
+
+    total = count_pdf_pages(src) if src.suffix.lower() == ".pdf" else 1
+    if status_cb:
+        status_cb("در حال آماده‌سازی موتور…")
+    models = load_models(status_cb)
+    if status_cb:
+        status_cb("در حال خواندن صفحات…")
+
+    def _progress(k: int, page) -> None:
+        if progress_cb:
+            progress_cb(k + 1, max(total, k + 1))
+
+    tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-"))
+    try:
+        result = convert(src, tmp, title=src.stem, models=models, progress=_progress)
+        return [_page_text(p) for p in result.pages], True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def convert_book(
+    src: Path,
+    *,
+    title: str | None = None,
+    progress_cb: Callable[[int, int], None] | None = None,
+    status_cb: Callable[[str], None] | None = None,
+) -> dict:
+    """Convert one PDF (or a page image) and return the output paths.
+
+    progress_cb(done_pages, total_pages); status_cb(persian status text).
+    Raises on failure (caller shows the message).
+    """
+    from ketab_ocr.book import convert
+
+    src = Path(src)
+    total = count_pdf_pages(src) if src.suffix.lower() == ".pdf" else 1
+    if status_cb:
+        status_cb("در حال آماده‌سازی موتور…")
+    models = load_models(status_cb)
+
+    if status_cb:
+        status_cb("در حال خواندن صفحات…")
+
+    def _progress(k: int, page) -> None:
+        if progress_cb:
+            progress_cb(k + 1, max(total, k + 1))
+
+    tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-"))
+    try:
+        result = convert(
+            src,
+            tmp,
+            title=title or src.stem,
+            models=models,
+            progress=_progress,
+        )
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+    # Outputs live next to the source file, named after it (Barg-style).
+    stem = src.stem
+    out_dir = src.parent
+    epub = out_dir / f"{stem}.epub"
+    html = out_dir / f"{stem}.html"
+    searchable = out_dir / f"{stem}.searchable.pdf"
+    text_file = out_dir / f"{stem}.txt"
+
+    shutil.copyfile(result.epub, epub)
+    shutil.copyfile(result.html, html)
+    searchable_path = None
+    if result.searchable_pdf is not None and Path(result.searchable_pdf).exists():
+        shutil.copyfile(result.searchable_pdf, searchable)
+        searchable_path = str(searchable)
+
+    text_file.write_text(_plain_text(result.pages), encoding="utf-8")
+    page_texts = [_page_text(p) for p in result.pages]
+    shutil.rmtree(tmp, ignore_errors=True)
+
+    return {
+        "title": title or src.stem,
+        "source": str(src),
+        "pages": len(result.pages),
+        "out_dir": str(out_dir),
+        "epub": str(epub),
+        "html": str(html),
+        "searchable_pdf": searchable_path,
+        "text_file": str(text_file),
+        "page_texts": page_texts,
+    }
