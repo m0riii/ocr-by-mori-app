@@ -1,0 +1,27 @@
+name: ocr_by_mori
+description: "OCR by Mori — Persian OCR desktop app (Flutter UI, Python Ketab OCR backend)."
+publish_to: 'none'
+version: 0.6.0+6
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  # Native file/folder dialogs (Windows).
+  file_picker: ^10.3.10
+  # Drag-and-drop files onto the window to convert them.
+  desktop_drop: ^0.7.1
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Vazirmatn
+      fonts:
+        - asset: assets/fonts/Vazirmatn.ttf
+    - family: ArchivoBlack
+      fonts:
+        - asset: assets/fonts/ArchivoBlack-Regular.ttf
