@@ -68,6 +68,7 @@ class L10n {
     'history': 'تاریخچه',
     'clearAll': 'پاک کردن همه',
     'noFolder': 'پوشه‌ای اضافه نشده',
+    'foldersCount': '{count} پوشه',
     'convertFile': 'تبدیل فایل',
     'addFolder': '+ پوشه',
     'resume': 'ادامه',
@@ -157,6 +158,7 @@ class L10n {
     'history': 'History',
     'clearAll': 'Clear all',
     'noFolder': 'No folder added',
+    'foldersCount': '{count} folders',
     'convertFile': 'Convert file',
     'addFolder': '+ Folder',
     'resume': 'Resume',
@@ -997,11 +999,20 @@ class _OcrAppState extends State<OcrApp> {
                     tr('noFolder'),
                     style: TextStyle(fontSize: 13, color: t.textMuted),
                   ),
-                for (final folder in _folders)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 8),
-                    child: _folderChip(folder),
-                  ),
+                if (_folders.length > 5)
+                  // Many folders: stacked-cards chip, click opens a
+                  // floating menu listing them all (Mori's mockup).
+                  _FolderStack(
+                    folders: _folders,
+                    tokens: t,
+                    onRemove: _removeFolder,
+                  )
+                else
+                  for (final folder in _folders)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 8),
+                      child: _folderChip(folder),
+                    ),
               ],
             ),
           ),
@@ -2623,6 +2634,367 @@ class _FolderChipState extends State<_FolderChip> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// More than five folders: a stacked-cards chip (offset, rotated layers
+/// behind the front chip, like a deck of cards). Clicking it opens a
+/// floating menu anchored under the stack, listing every folder with a
+/// × to remove it (same confirm flow as the chips). Click outside,
+/// Esc, or picking a row closes the menu.
+class _FolderStack extends StatefulWidget {
+  final List<String> folders;
+  final Tokens tokens;
+  final ValueChanged<String> onRemove;
+  const _FolderStack({
+    required this.folders,
+    required this.tokens,
+    required this.onRemove,
+  });
+  @override
+  State<_FolderStack> createState() => _FolderStackState();
+}
+
+class _FolderStackState extends State<_FolderStack> {
+  final _link = LayerLink();
+  final _menuScroll = ScrollController();
+  OverlayEntry? _menu;
+  bool _hover = false;
+
+  static String _name(String folder) =>
+      folder.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).lastOrNull ??
+      folder;
+
+  @override
+  void didUpdateWidget(_FolderStack old) {
+    super.didUpdateWidget(old);
+    if (_menu != null) {
+      if (widget.folders.length <= 5) {
+        _closeMenu();
+      } else {
+        _menu!.markNeedsBuild();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _menu?.remove();
+    _menu = null;
+    _menuScroll.dispose();
+    super.dispose();
+  }
+
+  void _toggleMenu() => _menu == null ? _openMenu() : _closeMenu();
+
+  void _openMenu() {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    _menu = OverlayEntry(
+      builder: (context) => Stack(
+        children: [
+          // Barrier: click anywhere outside closes the menu.
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _closeMenu,
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            targetAnchor: rtl ? Alignment.bottomRight : Alignment.bottomLeft,
+            followerAnchor: rtl ? Alignment.topRight : Alignment.topLeft,
+            offset: const Offset(0, 8),
+            child: Focus(
+              autofocus: true,
+              onKeyEvent: (node, event) {
+                if (event is KeyDownEvent &&
+                    event.logicalKey == LogicalKeyboardKey.escape) {
+                  _closeMenu();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 140),
+                curve: Curves.easeOut,
+                builder: (context, value, child) => Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, -6 * (1 - value)),
+                    child: child,
+                  ),
+                ),
+                child: _menuCard(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    Overlay.of(context).insert(_menu!);
+    setState(() {});
+  }
+
+  void _closeMenu() {
+    _menu?.remove();
+    _menu = null;
+    if (mounted) setState(() {});
+  }
+
+  Widget _menuCard() {
+    final t = widget.tokens;
+    return Material(
+      color: t.dark ? const Color(0xFF16233D) : Colors.white,
+      elevation: 18,
+      shadowColor: Colors.black.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        width: 330,
+        constraints: const BoxConstraints(maxHeight: 360),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: t.fieldBorder),
+        ),
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: Scrollbar(
+            controller: _menuScroll,
+            thumbVisibility: true,
+            trackVisibility: true,
+            interactive: true,
+            thickness: 10,
+            radius: const Radius.circular(5),
+            child: ListView.separated(
+              controller: _menuScroll,
+              shrinkWrap: true,
+              // Directional end gutter: the bar sits in its own space
+              // (left in RTL fa, right in LTR en), never over the text.
+              padding: const EdgeInsetsDirectional.fromSTEB(10, 8, 28, 8),
+              itemCount: widget.folders.length,
+              separatorBuilder: (context, i) =>
+                  Divider(height: 1, color: t.fieldBorder),
+              itemBuilder: (context, i) {
+                final folder = widget.folders[i];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: _closeMenu,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.folder_outlined, size: 20, color: t.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Tooltip(
+                            message: folder,
+                            child: Text(
+                              _name(folder),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: t.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Tooltip(
+                          message: tr('removeFolder'),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () {
+                              _closeMenu();
+                              widget.onRemove(folder);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.close,
+                                size: 19,
+                                color: t.dark
+                                    ? const Color(0xFFF87171)
+                                    : const Color(0xFFDC2626),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _layer({
+    required double end,
+    required double top,
+    required double angle,
+    required double opacity,
+  }) {
+    return AnimatedPositionedDirectional(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      end: end,
+      top: top,
+      child: Transform.rotate(
+        angle: angle,
+        child: Opacity(
+          opacity: opacity,
+          child: Container(
+            width: 244,
+            height: 44,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: Tokens.blueGradient,
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final open = _menu != null;
+    return CompositedTransformTarget(
+      link: _link,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: _toggleMenu,
+          child: Tooltip(
+            message: tr('foldersCount', {'count': fa(widget.folders.length)}),
+            child: SizedBox(
+              width: 262,
+              height: 54,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _layer(
+                    end: _hover ? 2 : 0,
+                    top: _hover ? 10 : 9,
+                    angle: -0.052,
+                    opacity: 0.55,
+                  ),
+                  _layer(
+                    end: _hover ? 10 : 9,
+                    top: _hover ? 5 : 4.5,
+                    angle: -0.026,
+                    opacity: 0.75,
+                  ),
+                  PositionedDirectional(
+                    start: 0,
+                    top: 0,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      curve: Curves.easeOut,
+                      transform: Matrix4.translationValues(
+                        0,
+                        _hover ? -1.5 : 0,
+                        0,
+                      ),
+                      width: 244,
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: _hover || open
+                              ? const [Color(0xFF3B82F6), Color(0xFF60A5FA)]
+                              : Tokens.blueGradient,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(
+                              0xFF2563EB,
+                            ).withValues(alpha: _hover ? 0.55 : 0.35),
+                            blurRadius: _hover ? 16 : 10,
+                            offset: Offset(0, _hover ? 6 : 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.folder_outlined,
+                            size: 19,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Tooltip(
+                              message: widget.folders.first,
+                              child: Text(
+                                _name(widget.folders.first),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              fa(widget.folders.length),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF2563EB),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          AnimatedRotation(
+                            turns: open ? 0.5 : 0,
+                            duration: const Duration(milliseconds: 140),
+                            child: const Icon(
+                              Icons.expand_more,
+                              size: 20,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
