@@ -13,6 +13,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
@@ -841,10 +842,8 @@ class _OcrAppState extends State<OcrApp> {
   Widget _logo() {
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: Image.asset(
-        t.dark ? 'assets/logo.png' : 'assets/logo_dark.png',
-        height: 42,
-        fit: BoxFit.contain,
+      child: _ShineLogo(
+        asset: t.dark ? 'assets/logo.png' : 'assets/logo_dark.png',
       ),
     );
   }
@@ -2618,6 +2617,102 @@ class _SettingsDialogState extends State<_SettingsDialog> {
 /// deepens its shadow under the mouse (Mori: blue buttons felt dead).
 /// Magnifier inside the search field: grows and tilts on hover,
 /// click runs the search (same as pressing Enter).
+/// Header logo with a crystal shine: on hover a diagonal light band
+/// sweeps across the letters once, with a slight scale-up.
+class _ShineLogo extends StatefulWidget {
+  final String asset;
+  const _ShineLogo({required this.asset});
+  @override
+  State<_ShineLogo> createState() => _ShineLogoState();
+}
+
+class _ShineLogoState extends State<_ShineLogo>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shine = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+  bool _hover = false;
+
+  @override
+  void dispose() {
+    _shine.dispose();
+    super.dispose();
+  }
+
+  Widget _image({Color? color}) =>
+      Image.asset(widget.asset, height: 42, fit: BoxFit.contain, color: color);
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) {
+        setState(() => _hover = true);
+        _shine.forward(from: 0);
+      },
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedScale(
+        scale: _hover ? 1.02 : 1.0,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        child: Stack(
+          children: [
+            // Soft crystal glow behind the letters while hovering.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _hover ? 0.55 : 0.0,
+                  duration: const Duration(milliseconds: 220),
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                    child: _image(color: const Color(0xFF7CC4FF)),
+                  ),
+                ),
+              ),
+            ),
+            _image(),
+            // Shine band masked to the logo glyphs themselves.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _shine,
+                  builder: (context, _) {
+                    final v = Curves.easeInOut.transform(_shine.value);
+                    // Band travels from before the logo to after it.
+                    final center = -0.35 + v * 1.7;
+                    return ShaderMask(
+                      blendMode: BlendMode.srcIn,
+                      shaderCallback: (rect) => LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: const [
+                          Colors.transparent,
+                          Color(0x66FFFFFF),
+                          Color(0xE6FFFFFF),
+                          Color(0x66FFFFFF),
+                          Colors.transparent,
+                        ],
+                        stops: [
+                          (center - 0.28).clamp(0.0, 1.0),
+                          (center - 0.12).clamp(0.0, 1.0),
+                          center.clamp(0.0, 1.0),
+                          (center + 0.12).clamp(0.0, 1.0),
+                          (center + 0.28).clamp(0.0, 1.0),
+                        ],
+                      ).createShader(rect),
+                      child: _image(color: Colors.white),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _SearchIconButton extends StatefulWidget {
   final Color color;
   final Color hoverColor;
