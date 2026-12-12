@@ -18,5 +18,5 @@ ENGINE_VERSION = "1.7.0"
 MODEL_VERSION = "v10"
 
 APP_NAME = "OCR by Mori"
-REPO = "m0riii/ocr-ui-samples"
+REPO = "m0riii/ocr-by-mori-app"
 SUPPORT_EMAIL = "mori.jacobi@gmail.com"
