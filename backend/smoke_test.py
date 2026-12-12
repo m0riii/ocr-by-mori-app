@@ -17,9 +17,49 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+
+def test_keyword_search() -> None:
+    """Multi-keyword search: page-level AND, '#' hashtags, and the
+    file-level fallback when the words sit on different pages."""
+    from ocr_by_mori.search_index import SearchIndex
+
+    def make_index(files: dict[str, list[str]]) -> SearchIndex:
+        idx = SearchIndex(Path(tempfile.mkdtemp()) / "index.db")
+        for path, pages in files.items():
+            fid = idx.register_file(path, size=1, mtime=1.0)
+            idx.store_indexed_text(fid, pages)
+        return idx
+
+    # Both words on one page -> page-level hit; '#' form identical.
+    idx = make_index({"/a.pdf": ["سند دومان پرداخت شد", "صفحهٔ دیگر"]})
+    plain = idx.search("سند دومان")
+    assert [(r["path"], r["page"], r["match_scope"]) for r in plain] == [
+        ("/a.pdf", 1, "page")
+    ], plain
+    hashed = idx.search("#سند #دومان")
+    assert [(r["path"], r["page"]) for r in hashed] == [("/a.pdf", 1)], hashed
+    # Snippet markers wrap both words (UI highlights every marker).
+    assert plain[0]["snippet"].count("\x01") >= 2, plain[0]["snippet"]
+
+    # Words on different pages -> file-level fallback returns both
+    # pages of that file, and excludes a file holding only one word.
+    idx = make_index({
+        "/b.pdf": ["سند بانکی صادر شد", "حساب دومان تسویه شد", "بی‌ربط"],
+        "/c.pdf": ["فقط سند اینجاست"],
+    })
+    fb = idx.search("#سند #دومان")
+    assert {(r["path"], r["page"]) for r in fb} == {
+        ("/b.pdf", 1), ("/b.pdf", 2)
+    }, fb
+    assert all(r["match_scope"] == "file" for r in fb), fb
+    assert idx.search("سند ناموجود") == []
+    print("keyword search ok")
 
 
 def main() -> int:
+    test_keyword_search()
     tmp = tempfile.mkdtemp(prefix="ocr-by-mori-smoke-")
     env = dict(os.environ, OCR_BY_MORI_DATA_DIR=tmp)
     proc = subprocess.Popen(
@@ -56,7 +96,7 @@ def main() -> int:
             return msg["result"]
 
     ping = call("ping")
-    assert ping["app_version"] == "0.6", ping
+    assert ping["app_version"] == "0.8", ping
     assert ping["engine_version"] == "1.7.0", ping
     assert ping["model_version"] == "v10", ping
     print("ping ok:", ping["app_version"], ping["engine_version"], ping["model_version"])
@@ -69,7 +109,10 @@ def main() -> int:
 
     assert call("list_folders")["folders"] == []
     status = call("index_status")
-    assert status == {"done": 0, "total": 0, "paused": False, "active": False}, status
+    assert status == {
+        "done": 0, "total": 0, "paused": False, "active": False,
+        "percent": 100, "current_file": "", "page": 0, "pages": 0, "stage": "",
+    }, status
     print("index status ok")
 
     # Search on an empty index: no results, and a non-recorded (typing)
