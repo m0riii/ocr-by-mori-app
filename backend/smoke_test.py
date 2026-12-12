@@ -151,6 +151,18 @@ def main() -> int:
     assert settings["theme"] == "light", settings
     settings = call("set_settings", {"patch": {"theme": "dark"}})
     assert settings["theme"] == "dark", settings
+    # Session restore keys round-trip through the whitelist.
+    settings = call("set_settings", {"patch": {
+        "language": "en",
+        "last_query": "سند رسید",
+        "last_selected_path": "C:/docs/book.pdf",
+        "last_selected_page": 11,
+    }})
+    assert settings["language"] == "en", settings
+    assert settings["last_query"] == "سند رسید", settings
+    assert settings["last_selected_path"] == "C:/docs/book.pdf", settings
+    assert settings["last_selected_page"] == 11, settings
+    assert call("get_settings")["last_query"] == "سند رسید"
     print("settings ok")
 
     assert call("list_folders")["folders"] == []
