@@ -866,7 +866,14 @@ class _OcrAppState extends State<OcrApp> {
             horizontal: 18,
             vertical: 16,
           ),
-          suffixIcon: Icon(Icons.search, color: t.textMuted, size: 24),
+          suffixIcon: _SearchIconButton(
+            color: t.textMuted,
+            hoverColor: t.accent,
+            onTap: () {
+              _searchDebounce?.cancel();
+              _doSearch(record: true);
+            },
+          ),
         ),
         onChanged: _onSearchChanged,
         // Enter = submitted search: only this is saved to history.
@@ -2419,6 +2426,58 @@ class _SettingsDialogState extends State<_SettingsDialog> {
 
 /// Blue gradient button with a lively hover: lifts, brightens and
 /// deepens its shadow under the mouse (Mori: blue buttons felt dead).
+/// Magnifier inside the search field: grows and tilts on hover,
+/// click runs the search (same as pressing Enter).
+class _SearchIconButton extends StatefulWidget {
+  final Color color;
+  final Color hoverColor;
+  final VoidCallback onTap;
+  const _SearchIconButton({
+    required this.color,
+    required this.hoverColor,
+    required this.onTap,
+  });
+  @override
+  State<_SearchIconButton> createState() => _SearchIconButtonState();
+}
+
+class _SearchIconButtonState extends State<_SearchIconButton> {
+  bool _hover = false;
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: Center(
+            child: AnimatedScale(
+              scale: _hover ? 1.18 : 1.0,
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOut,
+              child: AnimatedRotation(
+                turns: _hover ? -0.035 : 0,
+                duration: const Duration(milliseconds: 140),
+                curve: Curves.easeOut,
+                child: Icon(
+                  Icons.search,
+                  size: 24,
+                  color: _hover ? widget.hoverColor : widget.color,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _BlueButton extends StatefulWidget {
   final String label;
   final VoidCallback? onTap;
