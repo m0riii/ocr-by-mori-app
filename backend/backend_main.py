@@ -324,7 +324,15 @@ class Backend:
 
     def cmd_set_settings(self, p: dict) -> dict:
         patch = p.get("patch") or {}
-        for key in ("theme", "github_token", "language", "last_update_check"):
+        for key in (
+            "theme",
+            "github_token",
+            "language",
+            "last_update_check",
+            "last_query",
+            "last_selected_path",
+            "last_selected_page",
+        ):
             if key in patch:
                 if key == "github_token" and not patch[key]:
                     self.settings.pop("github_token", None)
