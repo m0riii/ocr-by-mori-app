@@ -21,7 +21,9 @@ OCR_BY_MORI_DATA_DIR overrides that folder (tests / portable).
 
 from __future__ import annotations
 
+import base64
 import datetime
+import io
 import json
 import os
 import shutil
@@ -29,6 +31,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from collections import OrderedDict
 from pathlib import Path
 
 # Make the bundled package importable both frozen and from source.
@@ -131,6 +134,69 @@ def open_pdf_at_page(path: str, page: int) -> None:
     open_path(path)
 
 
+# ------------------------------------------------------------ page preview
+PREVIEW_WIDTH = 760
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+def _jpeg_base64(image) -> str:
+    buf = io.BytesIO()
+    image.convert("RGB").save(buf, format="JPEG", quality=72)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def render_page_preview(path: str, page: int) -> dict:
+    """JPEG preview of one PDF page (or the image file itself),
+    ~760px wide, base64. Errors come back as {"error": ...} so the
+    UI can silently hide the preview instead of failing."""
+    try:
+        src = Path(path)
+        if not src.exists():
+            return {"error": "file not found"}
+        suffix = src.suffix.lower()
+        if suffix == ".pdf":
+            import pypdfium2 as pdfium
+
+            doc = pdfium.PdfDocument(str(src))
+            try:
+                pages = len(doc)
+                if pages == 0:
+                    return {"error": "empty pdf"}
+                page = max(1, min(int(page or 1), pages))
+                pg = doc[page - 1]
+                try:
+                    width, _height = pg.get_size()
+                    scale = PREVIEW_WIDTH / width if width else 1.0
+                    bitmap = pg.render(scale=scale)
+                    try:
+                        image = bitmap.to_pil()
+                    finally:
+                        bitmap.close()
+                finally:
+                    pg.close()
+            finally:
+                doc.close()
+            return {
+                "image_base64": _jpeg_base64(image),
+                "page": page,
+                "pages": pages,
+            }
+        if suffix in _IMAGE_SUFFIXES:
+            from PIL import Image
+
+            with Image.open(src) as image:
+                image = image.convert("RGB")
+                image.thumbnail((PREVIEW_WIDTH, PREVIEW_WIDTH * 4))
+                return {
+                    "image_base64": _jpeg_base64(image),
+                    "page": 1,
+                    "pages": 1,
+                }
+        return {"error": f"no preview for {suffix or 'this file'}"}
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}
+
+
 # ----------------------------------------------------------------- core
 class Backend:
     def __init__(self, out) -> None:
@@ -140,6 +206,9 @@ class Backend:
         self.settings = load_settings()
         self.index = SearchIndex()
         self._converting = False
+        # Last few page-preview renders, keyed (path, page, mtime).
+        self._preview_cache: OrderedDict[tuple, dict] = OrderedDict()
+        self._preview_lock = threading.Lock()
         self.indexer = Indexer(
             SearchIndex(),
             on_progress=lambda d, t: self.emit(
@@ -348,6 +417,30 @@ class Backend:
                 for pg in pages
             ],
         }
+
+    def cmd_page_preview(self, p: dict) -> dict:
+        path = p.get("path") or ""
+        page = int(p.get("page") or 1)
+        try:
+            mtime = Path(path).stat().st_mtime
+        except Exception:
+            mtime = 0.0
+        key = (path, page, mtime)
+        with self._preview_lock:
+            hit = self._preview_cache.get(key)
+            if hit is not None:
+                self._preview_cache.move_to_end(key)
+                return hit
+        result = render_page_preview(path, page)
+        if "image_base64" in result:
+            with self._preview_lock:
+                self._preview_cache[key] = result
+                while len(self._preview_cache) > 12:
+                    self._preview_cache.popitem(last=False)
+        return result
+
+    # Rendering must not block the stdin loop / other commands.
+    cmd_page_preview._async = True  # type: ignore[attr-defined]
 
     def cmd_delete_book(self, p: dict) -> dict:
         if p.get("file_id"):
