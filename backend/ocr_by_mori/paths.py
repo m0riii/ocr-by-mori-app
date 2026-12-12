@@ -1,0 +1,87 @@
+"""App data / settings / resource paths (Windows, macOS, Linux)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def app_data_dir() -> Path:
+    """Per-user writable directory for settings + archive.
+
+    OCR_BY_MORI_DATA_DIR overrides it (tests / portable runs). The
+    directory is shared with the v0.5 app, so settings, archive and the
+    search index carry over to v0.6 unchanged.
+    """
+    override = os.environ.get("OCR_BY_MORI_DATA_DIR")
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        return base / "OCR by Mori"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "OCR by Mori"
+    return Path.home() / ".local" / "share" / "ocr-by-mori"
+
+
+def resource_base() -> Path:
+    """Directory holding bundled read-only resources (fonts, models).
+
+    Inside a PyInstaller build this is sys._MEIPASS; the v0.6 layout
+    also ships ketab_models/ next to the Flutter exe (the backend exe
+    sits beside it), so the executable's own folder is checked too.
+    When running from source it is the backend/ folder (one level
+    above this file's package).
+    """
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        if (exe_dir / "ketab_models").is_dir():
+            return exe_dir
+        if hasattr(sys, "_MEIPASS"):
+            return Path(sys._MEIPASS)
+        return exe_dir
+    return Path(__file__).resolve().parents[1]
+
+
+def _load_json(path: Path, default: dict) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else dict(default)
+    except Exception:
+        return dict(default)
+
+
+def _save_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+# Keys match what the v0.5 UI actually wrote (theme / auto_update /
+# github_token / last_auto_check / engine_update*), so an existing
+# settings.json keeps working. "appearance"/"auto_check_updates" were
+# legacy defaults that nothing read; they are migrated on load.
+DEFAULT_SETTINGS = {
+    "theme": "light",  # "light" | "dark"
+    "auto_update": True,
+    "last_auto_check": "",  # ISO date, e.g. "2026-12-09"
+    "github_token": "",
+}
+
+
+def load_settings() -> dict:
+    settings = _load_json(app_data_dir() / "settings.json", DEFAULT_SETTINGS)
+    merged = dict(DEFAULT_SETTINGS)
+    merged.update(settings)
+    if "theme" not in settings and settings.get("appearance") in ("light", "dark"):
+        merged["theme"] = settings["appearance"]
+    if "auto_update" not in settings and "auto_check_updates" in settings:
+        merged["auto_update"] = bool(settings["auto_check_updates"])
+    return merged
+
+
+def save_settings(settings: dict) -> None:
+    _save_json(app_data_dir() / "settings.json", settings)
