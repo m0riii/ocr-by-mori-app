@@ -122,7 +122,9 @@ def open_pdf_at_page(path: str, page: int) -> None:
         edge = find_edge()
         if url and edge:
             try:
-                subprocess.Popen([edge, url])  # noqa: S603
+                # --new-window: if Edge already has this PDF open,
+                # reusing that tab ignores the #page=N fragment.
+                subprocess.Popen([edge, "--new-window", url])  # noqa: S603
                 return
             except Exception:
                 pass
@@ -166,11 +168,22 @@ class Backend:
             with self._index_lock:
                 stats = self.index.stats()
             done, total = stats["done"], stats["total"]
+        idx = self.indexer
+        # Overall percent: finished files + current file's page fraction.
+        frac = 0.0
+        if idx.current_pages > 0:
+            frac = min(idx.current_page / idx.current_pages, 1.0)
+        percent = int(round((done + frac) * 100 / total)) if total else 100
         return {
             "done": done,
             "total": total,
-            "paused": self.indexer.paused,
+            "paused": idx.paused,
             "active": bool(total) and done < total,
+            "percent": max(0, min(percent, 100)),
+            "current_file": idx.current_file,
+            "page": idx.current_page,
+            "pages": idx.current_pages,
+            "stage": idx.stage,
         }
 
     # -------------------------------------------------------- dispatch
@@ -213,7 +226,7 @@ class Backend:
 
     def _engine_note(self) -> str | None:
         """One-time «موتور کتاب از نسخهٔ X به نسخهٔ Y آپدیت شد» line after
-        a silent auto-update (v0.5), only when the bundled engine really
+        an app update, only when the bundled engine really
         is the new version."""
         note = self.settings.get("engine_update")
         if not isinstance(note, dict) or not note.get("to"):
@@ -242,7 +255,7 @@ class Backend:
 
     def cmd_set_settings(self, p: dict) -> dict:
         patch = p.get("patch") or {}
-        for key in ("theme", "auto_update", "github_token", "language"):
+        for key in ("theme", "github_token", "language", "last_update_check"):
             if key in patch:
                 if key == "github_token" and not patch[key]:
                     self.settings.pop("github_token", None)
@@ -435,8 +448,20 @@ class Backend:
             self.settings.pop("engine_update", None)
             self.settings.pop("engine_update_shown", None)
             save_settings(self.settings)
-        elif result.get("app_newer"):
-            self._auto_install_update(result, asset)
+        elif result.get("app_newer") or result.get("engine_newer"):
+            # Periodic (10-day) check: notify only, never install
+            # silently. Up-to-date / failed checks stay silent.
+            self.emit(
+                "update_available",
+                {
+                    "app_newer": bool(result.get("app_newer")),
+                    "app_latest": result.get("app_latest"),
+                    "engine_newer": bool(result.get("engine_newer")),
+                    "engine_latest": result.get("engine_latest"),
+                    "app_text": result["app_text"],
+                    "engine_text": result["engine_text"],
+                },
+            )
         return result
 
     cmd_check_updates._async = True  # type: ignore[attr-defined]
@@ -452,12 +477,9 @@ class Backend:
         if result.get("app_check_error"):
             err = result["app_check_error"]
             if err == "private_or_not_found":
-                app_text = (
-                    "بررسی نسخهٔ برنامه ناموفق بود — مخزن پیدا نشد."
-                    if self.settings.get("github_token")
-                    else "بررسی نسخهٔ برنامه ممکن نشد — مخزن خصوصی است؛ "
-                    "توکن GitHub را در تنظیمات وارد کنید."
-                )
+                # No token UI in Settings any more: neutral wording,
+                # never tell the user to enter a token.
+                app_text = "به‌روزرسانی برنامه فعلاً در دسترس نیست"
             elif err == "rate_limited":
                 app_text = (
                     "بررسی نسخهٔ برنامه ناموفق بود — محدودیت GitHub؛ "
@@ -488,44 +510,26 @@ class Backend:
             )
         return "برنامه به‌روز است ✓", "موتور به‌روز است ✓"
 
-    def _auto_install_update(self, result: dict, asset: dict | None) -> None:
-        """Silent auto-update (Telegram-style): background download,
-        silent install, UI exits on the auto_update_ready event and the
-        updater script relaunches the app."""
-        if not asset:
-            return
-        if result.get("engine_newer") and result.get("engine_latest"):
-            self.settings["engine_update"] = {
-                "from": updater.bundled_engine_version(),
-                "to": result["engine_latest"],
-            }
-            self.settings["engine_update_shown"] = False
-            save_settings(self.settings)
-
-        def _work() -> None:
+    def cmd_update_check_tick(self, _p: dict) -> dict:
+        """Called by the UI at startup. Runs the update check in the
+        background at most once every 10 days (no UI toggle); the
+        check itself emits 'update_available' only when an app or
+        engine update exists, and stays silent otherwise."""
+        now = datetime.datetime.now()
+        last_raw = self.settings.get("last_update_check") or self.settings.get(
+            "last_auto_check"
+        )
+        last = None
+        if isinstance(last_raw, str) and last_raw:
             try:
-                import tempfile
-
-                dest = Path(tempfile.gettempdir()) / (
-                    asset.get("name") or "ocr-by-mori-update"
-                )
-                updater.download_file(asset["browser_download_url"], dest)
-                updater.install_update(dest)
-                self.emit("auto_update_ready", {})
-            except Exception:
-                pass  # silent: the next daily check retries
-
-        threading.Thread(target=_work, daemon=True).start()
-
-    def cmd_auto_update_tick(self, _p: dict) -> dict:
-        """Called by the UI at startup and daily at 09:00. Runs the
-        silent check at most once per day when auto-update is on."""
-        if not self.settings.get("auto_update", True):
+                last = datetime.datetime.fromisoformat(last_raw)
+            except ValueError:
+                last = None
+        if last is not None and now - last < datetime.timedelta(days=10):
             return {"ran": False}
-        today = datetime.date.today().isoformat()
-        if self.settings.get("last_auto_check") == today:
-            return {"ran": False}
-        self.settings["last_auto_check"] = today
+        self.settings["last_update_check"] = now.isoformat(timespec="seconds")
+        self.settings.pop("auto_update", None)
+        self.settings.pop("last_auto_check", None)
         save_settings(self.settings)
         threading.Thread(
             target=lambda: self.cmd_check_updates({"manual": False}),
