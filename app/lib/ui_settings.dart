@@ -1,0 +1,500 @@
+part of 'main.dart';
+
+// Settings dialog — split from main.dart for v0.8.1.
+
+class _SettingsDialog extends StatefulWidget {
+  final Tokens tokens;
+  final BackendClient backend;
+  final Map<String, dynamic> ping;
+  final Map<String, dynamic> settings;
+  final bool dark;
+  final Future<void> Function(bool dark) onTheme;
+  final Future<void> Function(String lang) onLanguage;
+  final void Function(Map<String, dynamic>) onSettingsChanged;
+  final bool appUpdateAvailable;
+  final bool engineUpdateAvailable;
+  final String? appUpdateVersion;
+  final String? engineUpdateVersion;
+  final void Function({
+    required bool appAvailable,
+    required bool engineAvailable,
+    String? appVersion,
+    String? engineVersion,
+  })
+  onUpdateStateChanged;
+  final Future<bool> Function(String, String) confirm;
+  final void Function(String) showError;
+  const _SettingsDialog({
+    required this.tokens,
+    required this.backend,
+    required this.ping,
+    required this.settings,
+    required this.dark,
+    required this.onTheme,
+    required this.onLanguage,
+    required this.onSettingsChanged,
+    required this.appUpdateAvailable,
+    required this.engineUpdateAvailable,
+    required this.appUpdateVersion,
+    required this.engineUpdateVersion,
+    required this.onUpdateStateChanged,
+    required this.confirm,
+    required this.showError,
+  });
+  @override
+  State<_SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends State<_SettingsDialog> {
+  late bool _dark;
+  late String _lang;
+  String _appUpdateText = '';
+  String _engineUpdateText = '';
+  Map<String, dynamic> _engineInfo = {};
+  bool _checkingApp = false;
+  bool _checkingEngine = false;
+  bool _updatingEngine = false;
+  // NEW-badge flags, seeded from the app state (10-day check) and
+  // kept in sync back to it after manual checks / installs.
+  late bool _appUpdateAvailable;
+  late bool _engineUpdateAvailable;
+  String? _appUpdateVersion;
+  String? _engineUpdateVersion;
+  double? _engineProgress;
+  StreamSubscription<BackendEvent>? _sub;
+
+  // Derive from local _dark so switching theme recolours the dialog
+  // live instead of keeping the tokens captured when it opened.
+  Tokens get t => Tokens(_dark);
+
+  @override
+  void initState() {
+    super.initState();
+    _dark = widget.dark;
+    _lang = L10n.lang;
+    _appUpdateAvailable = widget.appUpdateAvailable;
+    _engineUpdateAvailable = widget.engineUpdateAvailable;
+    _appUpdateVersion = widget.appUpdateVersion;
+    _engineUpdateVersion = widget.engineUpdateVersion;
+    _sub = widget.backend.events.listen((e) {
+      if (!mounted) return;
+      if (e.name == 'engine_update_progress') {
+        final done = (e.data['done'] as num?)?.toInt() ?? 0;
+        final total = (e.data['total'] as num?)?.toInt() ?? 0;
+        setState(() {
+          _engineProgress = total > 0 ? done / total : null;
+          _engineUpdateText = tr('downloadingEnginePct', {
+            'n': fa(total > 0 ? (done / total * 100).round() : 0),
+          });
+        });
+      } else if (e.name == 'update_progress') {
+        final done = (e.data['done'] as num?)?.toInt() ?? 0;
+        final total = (e.data['total'] as num?)?.toInt() ?? 0;
+        setState(
+          () => _appUpdateText = tr('downloadingUpdatePct', {
+            'n': fa(total > 0 ? (done / total * 100).round() : 0),
+          }),
+        );
+      }
+    });
+    unawaited(_loadEngineInfo());
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  void _reportUpdateState() {
+    widget.onUpdateStateChanged(
+      appAvailable: _appUpdateAvailable,
+      engineAvailable: _engineUpdateAvailable,
+      appVersion: _appUpdateVersion,
+      engineVersion: _engineUpdateVersion,
+    );
+  }
+
+  Future<void> _loadEngineInfo() async {
+    try {
+      final info = await widget.backend.call('engine_info');
+      // engine_info always reports update_available:false; keep a
+      // known-available update (badge + update button) intact.
+      if (mounted) {
+        setState(
+          () => _engineInfo = {
+            ...info,
+            'update_available':
+                _engineUpdateAvailable || info['update_available'] == true,
+          },
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _checkAppUpdates() async {
+    setState(() {
+      _checkingApp = true;
+      _appUpdateText = tr('checking');
+    });
+    try {
+      final r = await widget.backend.call('check_updates', {'manual': true});
+      if (!mounted) return;
+      setState(() {
+        // Private repo: no token UI any more, so show a neutral
+        // message instead of token instructions.
+        _appUpdateText = r['app_check_error'] == 'private_or_not_found'
+            ? tr('appUpdateUnavailable')
+            : '${r['app_text'] ?? ''}';
+        if (_engineUpdateText.isEmpty) {
+          _engineUpdateText = '${r['engine_text'] ?? ''}';
+        }
+        // NEW badges: app result is authoritative when the check
+        // actually ran; a failed/offline check keeps the old badge.
+        // Engine only ever turns on here (package-version check must
+        // not wipe a known model-only update).
+        if (r['offline'] != true && r['app_check_error'] == null) {
+          _appUpdateAvailable = r['app_newer'] == true;
+          _appUpdateVersion = _appUpdateAvailable
+              ? '${r['app_latest'] ?? ''}'
+              : null;
+        }
+        if (r['engine_newer'] == true) {
+          _engineUpdateAvailable = true;
+          _engineUpdateVersion = '${r['engine_latest'] ?? ''}';
+          _engineInfo = {..._engineInfo, 'update_available': true};
+        }
+      });
+      _reportUpdateState();
+      if (r['app_newer'] == true) {
+        await _offerAppUpdate(r);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _appUpdateText = tr('errorPrefix', {'e': e}));
+    } finally {
+      if (mounted) setState(() => _checkingApp = false);
+    }
+  }
+
+  Future<void> _offerAppUpdate(Map<String, dynamic> r) async {
+    final asset = (r['asset'] as Map?)?.cast<String, dynamic>();
+    if (asset != null && asset['url'] != null) {
+      final ok = await widget.confirm(
+        tr('update'),
+        tr('appUpdateOffer', {'v': r['app_latest']}),
+      );
+      if (!ok || !mounted) return;
+      try {
+        final dl = await widget.backend.call('download_update', {
+          'url': asset['url'],
+          'name': asset['name'],
+        });
+        final inst = await widget.backend.call('install_update', {
+          'path': dl['path'],
+        });
+        if (!mounted) return;
+        // Installed: clear the NEW badge before restarting.
+        setState(() {
+          _appUpdateAvailable = false;
+          _appUpdateVersion = null;
+        });
+        _reportUpdateState();
+        await widget.confirm(tr('update'), '${inst['message']}');
+        exit(0);
+      } catch (e) {
+        if (mounted) widget.showError(tr('updateDownloadFailed', {'e': e}));
+      }
+      return;
+    }
+    final ok = await widget.confirm(
+      tr('update'),
+      tr('appUpdateOpenPage', {'v': r['app_latest']}),
+    );
+    if (ok) {
+      await widget.backend.call('open_url', {
+        'url':
+            r['app_release_url'] ??
+            'https://github.com/${widget.ping['repo']}/releases/latest',
+      });
+    }
+  }
+
+  Future<void> _checkEngineUpdate() async {
+    setState(() {
+      _checkingEngine = true;
+      _engineUpdateText = tr('checking');
+    });
+    try {
+      final r = await widget.backend.call('check_engine_update');
+      if (!mounted) return;
+      setState(() {
+        _engineInfo = {..._engineInfo, ...r};
+        _engineUpdateText = '${r['text'] ?? ''}';
+        // Authoritative unless offline (keep the old badge then).
+        if (r['offline'] != true) {
+          _engineUpdateAvailable = r['update_available'] == true;
+          _engineUpdateVersion = _engineUpdateAvailable
+              ? '${r['package_latest'] ?? r['reader_latest'] ?? ''}'
+              : null;
+        }
+      });
+      _reportUpdateState();
+    } catch (e) {
+      if (mounted)
+        setState(() => _engineUpdateText = tr('errorPrefix', {'e': e}));
+    } finally {
+      if (mounted) setState(() => _checkingEngine = false);
+    }
+  }
+
+  Future<void> _updateEngine() async {
+    setState(() {
+      _updatingEngine = true;
+      _engineProgress = 0;
+      _engineUpdateText = tr('downloadingEngine');
+    });
+    try {
+      final r = await widget.backend.call('update_engine');
+      if (!mounted) return;
+      setState(() {
+        _engineInfo = {..._engineInfo, ...r};
+        _engineUpdateText = '${r['text'] ?? ''}';
+        // Updated: clear the NEW badge.
+        if (r['update_available'] != true) {
+          _engineUpdateAvailable = false;
+          _engineUpdateVersion = null;
+        }
+      });
+      _reportUpdateState();
+      await _loadEngineInfo();
+    } catch (e) {
+      if (mounted)
+        setState(() => _engineUpdateText = tr('engineUpdateError', {'e': e}));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _updatingEngine = false;
+          _engineProgress = null;
+        });
+      }
+    }
+  }
+
+  Widget _section(String title, {bool first = false, bool badge = false}) =>
+      Padding(
+        padding: EdgeInsets.only(top: first ? 2 : 18, bottom: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!first) ...[
+              Divider(height: 1, color: t.fieldBorder),
+              const SizedBox(height: 14),
+            ],
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.start,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: t.textPrimary,
+                    ),
+                  ),
+                ),
+                if (badge) ...[const SizedBox(width: 8), const _NewBadge()],
+              ],
+            ),
+          ],
+        ),
+      );
+
+  Widget _line(String text, {double size = 14}) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Text(
+      text,
+      textAlign: TextAlign.start,
+      style: TextStyle(fontSize: size, color: t.textBody, height: 1.8),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final engineVersion =
+        _engineInfo['engine_version'] ?? widget.ping['engine_version'];
+    final modelVersion =
+        _engineInfo['model_version'] ?? widget.ping['model_version'];
+    final engineUpdateAvailable =
+        _engineUpdateAvailable || _engineInfo['update_available'] == true;
+    return Directionality(
+      textDirection: L10n.dir,
+      child: AlertDialog(
+        title: Text(
+          tr('settings'),
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: t.textPrimary,
+          ),
+        ),
+        // Close stays pinned in actions, outside the scroll area,
+        // centered (not left or right) in both fa RTL and en LTR.
+        actionsAlignment: MainAxisAlignment.center,
+        content: SizedBox(
+          width: 460,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+            ),
+            // No visible side scrollbar (Mori's preference): wheel
+            // scrolling only, nothing overlapping the text.
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(
+                context,
+              ).copyWith(scrollbars: false),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // ---- language: فارسی / English ----
+                    _section(tr('languageSection'), first: true),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'fa', label: Text('فارسی')),
+                        ButtonSegment(value: 'en', label: Text('English')),
+                      ],
+                      selected: {_lang},
+                      onSelectionChanged: (s) async {
+                        setState(() => _lang = s.first);
+                        L10n.lang = s.first;
+                        await widget.onLanguage(s.first);
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                    // ---- Ketab OCR engine core ----
+                    _section(
+                      tr('engineSection'),
+                      badge: _engineUpdateAvailable,
+                    ),
+                    _line(tr('engineVersionLine', {'v': fa(engineVersion)})),
+                    _line(
+                      tr('readerModelLine', {'v': fa(modelVersion)}),
+                      size: 13,
+                    ),
+                    if (_engineUpdateText.isNotEmpty)
+                      _line(_engineUpdateText, size: 13),
+                    if (_updatingEngine) ...[
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: _engineProgress,
+                          minHeight: 6,
+                          color: t.accent,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Row(
+                      children: [
+                        FilledButton(
+                          onPressed: (_checkingEngine || _updatingEngine)
+                              ? null
+                              : _checkEngineUpdate,
+                          child: Text(tr('checkEngineUpdate')),
+                        ),
+                        if (engineUpdateAvailable) ...[
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: _updatingEngine ? null : _updateEngine,
+                            child: Text(tr('updateEngine')),
+                          ),
+                        ],
+                      ],
+                    ),
+                    // ---- appearance ----
+                    _section(tr('appearanceSection')),
+                    SegmentedButton<bool>(
+                      segments: [
+                        ButtonSegment(value: false, label: Text(tr('light'))),
+                        ButtonSegment(value: true, label: Text(tr('dark'))),
+                      ],
+                      selected: {_dark},
+                      onSelectionChanged: (s) async {
+                        setState(() => _dark = s.first);
+                        await widget.onTheme(s.first);
+                      },
+                    ),
+                    // ---- app version (GitHub releases) ----
+                    _section(
+                      tr('appVersionSection'),
+                      badge: _appUpdateAvailable,
+                    ),
+                    _line(
+                      tr('appVersionLine', {
+                        'v': fa(widget.ping['app_version']),
+                      }),
+                    ),
+                    if (_appUpdateText.isNotEmpty)
+                      _line(_appUpdateText, size: 13),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FilledButton(
+                        onPressed: _checkingApp ? null : _checkAppUpdates,
+                        child: Text(tr('checkAppUpdate')),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _line(
+                      tr('repoLine', {'repo': widget.ping['repo']}),
+                      size: 12,
+                    ),
+                    // ---- support & developer ----
+                    _section(tr('supportSection')),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: SelectableText(
+                              '${widget.ping['support_email']}',
+                              textAlign: TextAlign.start,
+                              style: TextStyle(fontSize: 14, color: t.textBody),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: () => widget.backend.call('open_url', {
+                            'url': 'mailto:${widget.ping['support_email']}',
+                          }),
+                          child: Text(tr('sendEmail')),
+                        ),
+                      ],
+                    ),
+                    _line(tr('developerLine')),
+                    const SizedBox(height: 4),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('close')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Blue gradient button with a lively hover: lifts, brightens and
+/// deepens its shadow under the mouse (Mori: blue buttons felt dead).
+/// Magnifier inside the search field: grows and tilts on hover,
+/// click runs the search (same as pressing Enter).
+/// Header logo with a crystal shine: on hover a diagonal light band
+/// sweeps across the letters once, with a slight scale-up.
