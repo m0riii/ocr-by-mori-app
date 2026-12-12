@@ -1,0 +1,87 @@
+name: Build v0.6 (Flutter + backend)
+
+on:
+  push:
+    tags: ["v0.6"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Create a GitHub Release with this tag (e.g. v0.6). Leave empty for a plain build artifact."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.2-stable.zip' -OutFile "$env:RUNNER_TEMP\flutter.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\flutter.zip" -DestinationPath "$env:RUNNER_TEMP" -Force
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Generate Windows runner and apply app sources
+        shell: pwsh
+        run: |
+          flutter create --platforms=windows --project-name ocr_by_mori flutter_app
+          Copy-Item app/lib/*.dart flutter_app/lib/ -Force
+          Copy-Item app/pubspec.yaml flutter_app/pubspec.yaml -Force
+          New-Item -ItemType Directory -Force -Path flutter_app/assets | Out-Null
+          foreach ($n in 'logo.png','logo_dark.png') {
+            $b64 = (Get-Content "app/assets/$n.b64" -Raw) -replace '\s',''
+            [IO.File]::WriteAllBytes("flutter_app/assets/$n", [Convert]::FromBase64String($b64))
+          }
+          $b64 = (Get-Content 'app/assets/app_icon.ico.b64' -Raw) -replace '\s',''
+          [IO.File]::WriteAllBytes('flutter_app/windows/runner/resources/app_icon.ico', [Convert]::FromBase64String($b64))
+          New-Item -ItemType Directory -Force -Path flutter_app/assets/fonts | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf' -OutFile 'flutter_app/assets/fonts/Vazirmatn.ttf'
+          Invoke-WebRequest -Uri 'https://github.com/google/fonts/raw/main/ofl/archivoblack/ArchivoBlack-Regular.ttf' -OutFile 'flutter_app/assets/fonts/ArchivoBlack-Regular.ttf'
+      - name: Build Flutter for Windows
+        shell: pwsh
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter build windows --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pyinstaller
+      - name: Download Ketab OCR models
+        working-directory: backend
+        run: python scripts/download_models.py --out ketab_models
+      - name: Build backend with PyInstaller
+        working-directory: backend
+        run: pyinstaller ocr_backend.spec
+      - name: Assemble OCR by Mori folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'dist/OCR by Mori' | Out-Null
+          Copy-Item 'flutter_app/build/windows/x64/runner/Release/*' 'dist/OCR by Mori/' -Recurse -Force
+          Rename-Item 'dist/OCR by Mori/ocr_by_mori.exe' 'OCR by Mori.exe'
+          Copy-Item 'backend/dist/ocr-backend/*' 'dist/OCR by Mori/' -Recurse -Force
+          Copy-Item 'backend/ketab_models' 'dist/OCR by Mori/ketab_models' -Recurse -Force
+          Compress-Archive -Path 'dist/OCR by Mori' -DestinationPath 'OCR-by-Mori-windows.zip'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OCR-by-Mori-windows
+          path: OCR-by-Mori-windows.zip
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ inputs.release_tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          gh release create $tag OCR-by-Mori-windows.zip --title "OCR by Mori $tag" --notes "Windows (.zip) build. v0.6: Flutter UI, Ketab OCR 1.7.0 engine (reader v10), in-app engine updates from Settings." 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload $tag OCR-by-Mori-windows.zip --clobber
+          }
