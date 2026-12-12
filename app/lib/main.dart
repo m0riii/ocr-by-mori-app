@@ -299,6 +299,7 @@ class _OcrAppState extends State<OcrApp> {
   // settings and confirms never opened).
   final _navKey = GlobalKey<NavigatorState>();
   final _searchController = TextEditingController();
+  final _resultsScrollController = ScrollController();
   bool _dark = false;
   bool _ready = false;
   String? _fatalError;
@@ -339,6 +340,7 @@ class _OcrAppState extends State<OcrApp> {
     _searchDebounce?.cancel();
     _eventSub?.cancel();
     _searchController.dispose();
+    _resultsScrollController.dispose();
     super.dispose();
   }
 
@@ -1130,7 +1132,8 @@ class _OcrAppState extends State<OcrApp> {
 
   // ------------------------------------------------------------ list area
   Widget _listArea() {
-    // No side scrollbar (v0.5): mouse wheel / drag only.
+    // scrollbars:false suppresses the automatic desktop scrollbar;
+    // the results list adds its own explicit one (see _resultsList).
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: _searchMode ? _resultsList() : _archiveList(),
@@ -1159,20 +1162,35 @@ class _OcrAppState extends State<OcrApp> {
         child: _emptyCard(tr('nothingFound')),
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 4),
-      itemCount: _results.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 12),
-      itemBuilder: (ctx, i) => _ResultCard(
-        tokens: t,
-        result: _results[i],
-        selected: _selectedResultIndex == i,
-        onSelect: () => setState(() => _selectedResultIndex = i),
-        onOpen: () => unawaited(_openResultPdf(i)),
-        onText: () => _openViewer(
-          fileId: (_results[i]['file_id'] as num).toInt(),
-          page: (_results[i]['page'] as num).toInt(),
-          query: _query,
+    // Explicit Scrollbar so Mori can see how many results there are
+    // and drag the thumb. The surrounding ScrollConfiguration
+    // (scrollbars:false in _listArea) only suppresses the automatic
+    // desktop scrollbar; this explicit one still shows.
+    return Scrollbar(
+      controller: _resultsScrollController,
+      thumbVisibility: true,
+      trackVisibility: true,
+      interactive: true,
+      thickness: 10,
+      radius: const Radius.circular(5),
+      child: ListView.separated(
+        controller: _resultsScrollController,
+        // Gutter on the scrollbar side (end: left in RTL fa, right
+        // in LTR en) so cards never sit under the thumb.
+        padding: const EdgeInsetsDirectional.only(end: 18, bottom: 4),
+        itemCount: _results.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        itemBuilder: (ctx, i) => _ResultCard(
+          tokens: t,
+          result: _results[i],
+          selected: _selectedResultIndex == i,
+          onSelect: () => setState(() => _selectedResultIndex = i),
+          onOpen: () => unawaited(_openResultPdf(i)),
+          onText: () => _openViewer(
+            fileId: (_results[i]['file_id'] as num).toInt(),
+            page: (_results[i]['page'] as num).toInt(),
+            query: _query,
+          ),
         ),
       ),
     );
