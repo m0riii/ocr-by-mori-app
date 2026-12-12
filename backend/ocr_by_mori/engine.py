@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -24,6 +25,11 @@ MODEL_FILES = (
 )
 
 _models = None
+
+# pdfium is NOT thread-safe: concurrent PdfDocument use (indexer +
+# page previews) can hang a thread forever. Serialize all direct
+# pdfium calls through this lock.
+PDFIUM_LOCK = threading.RLock()
 
 
 def _model_files_for(version: str) -> tuple[str, ...]:
@@ -67,6 +73,11 @@ def reload_models() -> None:
     global _models
     _models = None
 
+# pdfium is NOT thread-safe: concurrent PdfDocument use (indexer +
+# page previews) can hang a thread forever. Serialize all direct
+# pdfium calls through this lock.
+PDFIUM_LOCK = threading.RLock()
+
 
 def load_models(status_cb: Callable[[str], None] | None = None):
     """Load (and cache) the Ketab OCR models.
@@ -95,10 +106,12 @@ def count_pdf_pages(pdf_path: Path) -> int:
     try:
         import pypdfium2 as pdfium
 
-        pdf = pdfium.PdfDocument(str(pdf_path))
-        n = len(pdf)
-        pdf.close()
-        return n
+        with PDFIUM_LOCK:
+            pdf = pdfium.PdfDocument(str(pdf_path))
+            try:
+                return len(pdf)
+            finally:
+                pdf.close()
     except Exception:
         return 0
 
@@ -137,6 +150,11 @@ def _embedded_texts(pdf_path: Path) -> list[str] | None:
     import pypdfium2 as pdfium
     from pypdfium2 import raw as pdfium_c
 
+    with PDFIUM_LOCK:
+        return _embedded_texts_locked(pdfium, pdfium_c, pdf_path)
+
+
+def _embedded_texts_locked(pdfium, pdfium_c, pdf_path: Path) -> list[str] | None:
     doc = pdfium.PdfDocument(str(pdf_path))
     try:
         texts: list[str] = []
