@@ -1,0 +1,626 @@
+"""LocalSend v2 sending (compatible with the LocalSend app).
+
+Sending only: discover devices on the LAN, then prepare-upload +
+upload one file (whole, or a single extracted PDF page). The sender
+name (alias) is editable and persisted, never random. Also hosts
+the no-install direct-link share (temporary token URL on the LAN).
+
+Protocol notes (LocalSend v2):
+  * Discovery: UDP multicast 224.0.0.167:53317. Devices announce
+    themselves with a JSON info object (announce=true); a device that
+    hears an announce answers with a POST to
+    /api/localsend/v2/register on the announcer, or its own multicast
+    message with announce=false. We do both halves: listen on the
+    multicast group AND run a tiny HTTP register server on 53317 for
+    the duration of discovery (if the port is free — if the LocalSend
+    app itself is running here it owns the port, and we fall back to
+    multicast + subnet scan only).
+  * Fallback: a bounded scan of the local /24 subnet(s) POSTing
+    /register — catches devices whose multicast is filtered.
+  * Send: POST /api/localsend/v2/prepare-upload {info, files} ->
+    {sessionId, files: {fileId: token}}; then POST
+    /api/localsend/v2/upload?sessionId&fileId&token with raw bytes.
+    401 = PIN required/wrong, 403 = receiver declined, 409 = busy,
+    204 = no file accepted.
+  * LocalSend defaults to HTTPS with a self-signed certificate, so
+    TLS verification is off for LAN peers (same as LocalSend itself,
+    which pins by fingerprint instead).
+  * web.localsend.org uses WebRTC signalling, NOT this LAN protocol,
+    so browser-only peers do not appear here; the native LocalSend
+    app on the other device does.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import mimetypes
+import os
+import platform
+import secrets
+import socket
+import ssl
+import struct
+import tempfile
+import threading
+import time
+import urllib.parse
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+MULTICAST_GROUP = "224.0.0.167"
+PORT = 53317
+DEFAULT_ALIAS = "OCR by Mori"
+# Editable sender name (settings key localsend_alias, pencil icon in
+# the send dialog). Fixed once set — never random per session.
+_alias = DEFAULT_ALIAS
+_alias_lock = threading.Lock()
+_CHUNK = 256 * 1024
+
+
+def get_alias() -> str:
+    with _alias_lock:
+        return _alias
+
+
+def set_alias(alias: str | None) -> str:
+    """Set the sender name; blank falls back to the default."""
+    global _alias
+    cleaned = " ".join(str(alias or "").split())[:40].strip()
+    with _alias_lock:
+        _alias = cleaned or DEFAULT_ALIAS
+        return _alias
+
+
+class LocalSendError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _fingerprint() -> str:
+    user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+    # Seed uses the default name, not the editable alias, so renaming
+    # does not make this look like a different device.
+    seed = f"{DEFAULT_ALIAS}|{platform.node()}|{user}"
+    return hashlib.sha256(seed.encode("utf-8", "replace")).hexdigest()
+
+
+def own_info(protocol: str = "http", announce: bool = False) -> dict:
+    return {
+        "alias": get_alias(),
+        "version": "2.0",
+        "deviceModel": platform.system() or "Windows",
+        "deviceType": "desktop",
+        "fingerprint": _fingerprint(),
+        "port": PORT,
+        "protocol": protocol,
+        "download": False,
+        "announce": announce,
+    }
+
+
+def _device_from(info: dict, ip: str) -> dict | None:
+    if not isinstance(info, dict) or not info.get("alias"):
+        return None
+    if info.get("fingerprint") == _fingerprint():
+        return None  # ourselves
+    return {
+        "alias": str(info.get("alias")),
+        "ip": ip,
+        "port": int(info.get("port") or PORT),
+        "protocol": str(info.get("protocol") or "https"),
+        "deviceType": str(info.get("deviceType") or ""),
+        "deviceModel": str(info.get("deviceModel") or ""),
+        "fingerprint": str(info.get("fingerprint") or ""),
+        "version": str(info.get("version") or ""),
+    }
+
+
+# -------------------------------------------------------------- discovery
+def _local_ipv4s() -> list[str]:
+    ips: set[str] = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return [ip for ip in ips if not ip.startswith("127.")]
+
+
+class _RegisterHandler(BaseHTTPRequestHandler):
+    found: dict[str, dict] = {}
+    lock = threading.Lock()
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        if urllib.parse.urlparse(self.path).path.endswith("/register"):
+            try:
+                dev = _device_from(json.loads(raw or b"{}"), self.client_address[0])
+            except Exception:
+                dev = None
+            if dev:
+                with _RegisterHandler.lock:
+                    _RegisterHandler.found[dev["ip"]] = dev
+            body = json.dumps(own_info()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, *_args):  # keep stdout for the protocol
+        pass
+
+
+def _scan_subnet(found: dict[str, dict], lock: threading.Lock, deadline: float) -> None:
+    """POST /register to every host on the local /24(s). Bounded:
+    short timeout, parallel, private IPv4 only."""
+    targets: list[str] = []
+    for ip in _local_ipv4s():
+        parts = ip.split(".")
+        if len(parts) != 4:
+            continue
+        base = ".".join(parts[:3])
+        targets += [f"{base}.{n}" for n in range(1, 255) if f"{base}.{n}" != ip]
+    if not targets:
+        return
+    payload = json.dumps(own_info()).encode()
+
+    def probe(ip: str) -> None:
+        if time.time() > deadline:
+            return
+        for protocol in ("https", "http"):
+            try:
+                conn = _connect(ip, PORT, protocol, timeout=0.45)
+                conn.request(
+                    "POST",
+                    "/api/localsend/v2/register",
+                    body=payload,
+                    headers={"Content-Type": "application/json"},
+                )
+                resp = conn.getresponse()
+                raw = resp.read()
+                conn.close()
+                if resp.status == 200:
+                    info = json.loads(raw or b"{}")
+                    info.setdefault("protocol", protocol)
+                    dev = _device_from(info, ip)
+                    if dev:
+                        with lock:
+                            found.setdefault(ip, dev)
+                    return
+            except Exception:
+                continue
+
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        list(pool.map(probe, targets))
+
+
+def discover(timeout: float = 3.5) -> list[dict]:
+    """Find LocalSend devices on the LAN. Returns [] when none."""
+    found: dict[str, dict] = {}
+    lock = threading.Lock()
+    deadline = time.time() + max(timeout, 0.5)
+
+    # HTTP register server (devices answer our announce here).
+    server = None
+    _RegisterHandler.found = found
+    _RegisterHandler.lock = lock
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", PORT), _RegisterHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    except OSError:
+        server = None  # LocalSend app (or something) owns the port
+
+    # Subnet scan in parallel with multicast listening.
+    scan = threading.Thread(
+        target=_scan_subnet, args=(found, lock, deadline), daemon=True
+    )
+    scan.start()
+
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", PORT))
+        mreq = struct.pack(
+            "4sl", socket.inet_aton(MULTICAST_GROUP), socket.INADDR_ANY
+        )
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        announce = json.dumps(own_info(announce=True)).encode()
+        for _ in range(2):
+            sock.sendto(announce, (MULTICAST_GROUP, PORT))
+            time.sleep(0.15)
+        while time.time() < deadline:
+            sock.settimeout(max(0.05, deadline - time.time()))
+            try:
+                data, addr = sock.recvfrom(65535)
+            except (socket.timeout, OSError):
+                break
+            try:
+                dev = _device_from(json.loads(data), addr[0])
+            except Exception:
+                dev = None
+            if dev:
+                with lock:
+                    found.setdefault(dev["ip"], dev)
+    except OSError:
+        pass
+    finally:
+        if sock is not None:
+            sock.close()
+        scan.join(timeout=max(0.0, deadline - time.time()) + 0.5)
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+    with lock:
+        return sorted(found.values(), key=lambda d: d["alias"].lower())
+
+
+# ---------------------------------------------------------------- sending
+def _connect(ip: str, port: int, protocol: str, timeout: float = 10.0):
+    if protocol == "https":
+        ctx = ssl._create_unverified_context()  # noqa: S323 - LAN self-signed
+        return http.client.HTTPSConnection(ip, port, timeout=timeout, context=ctx)
+    return http.client.HTTPConnection(ip, port, timeout=timeout)
+
+
+def extract_pdf_page(src: Path, page: int, dest_dir: Path | None = None) -> Path:
+    """Copy one page of a PDF into its own PDF: <stem>-page-<N>.pdf."""
+    from . import engine
+
+    dest_dir = dest_dir or Path(tempfile.mkdtemp(prefix="ocr-by-mori-send-"))
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{src.stem}-page-{page}.pdf"
+    with engine.PDFIUM_LOCK:
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(str(src))
+        try:
+            pages = len(doc)
+            if not 1 <= page <= pages:
+                raise LocalSendError(
+                    "page_out_of_range",
+                    f"صفحهٔ {page} وجود ندارد؛ فایل {pages} صفحه دارد.",
+                )
+            out = pdfium.PdfDocument.new()
+            try:
+                out.import_pages(doc, [page - 1])
+                out.save(str(dest))
+            finally:
+                out.close()
+        finally:
+            doc.close()
+    return dest
+
+
+def _prepare_and_upload(
+    ip: str,
+    port: int,
+    protocol: str,
+    send_path: Path,
+    display_name: str,
+    pin: str | None,
+    progress_cb,
+) -> None:
+    size = send_path.stat().st_size
+    file_id = uuid.uuid4().hex
+    file_type = mimetypes.guess_type(display_name)[0] or "application/octet-stream"
+    body = json.dumps(
+        {
+            "info": own_info(protocol=protocol),
+            "files": {
+                file_id: {
+                    "id": file_id,
+                    "fileName": display_name,
+                    "size": size,
+                    "fileType": file_type,
+                }
+            },
+        }
+    ).encode()
+    path = "/api/localsend/v2/prepare-upload"
+    if pin:
+        path += "?pin=" + urllib.parse.quote(pin)
+    conn = _connect(ip, port, protocol, timeout=30)
+    try:
+        conn.request(
+            "POST", path, body=body, headers={"Content-Type": "application/json"}
+        )
+        resp = conn.getresponse()
+        raw = resp.read()
+    finally:
+        conn.close()
+    if resp.status == 401:
+        raise LocalSendError("pin_required", "دستگاه مقصد PIN می‌خواهد.")
+    if resp.status == 403:
+        raise LocalSendError("rejected", "دستگاه مقصد ارسال را رد کرد.")
+    if resp.status == 409:
+        raise LocalSendError("busy", "دستگاه مقصد مشغول دریافت دیگری است.")
+    if resp.status == 204:
+        raise LocalSendError("rejected", "دستگاه مقصد فایل را قبول نکرد.")
+    if resp.status != 200:
+        raise LocalSendError(
+            f"http_{resp.status}", f"دستگاه مقصد خطا داد ({resp.status})."
+        )
+    try:
+        session = json.loads(raw or b"{}")
+        session_id = session["sessionId"]
+        token = session["files"][file_id]
+    except Exception as exc:
+        raise LocalSendError("bad_response", "پاسخ دستگاه مقصد نامعتبر بود.") from exc
+
+    query = urllib.parse.urlencode(
+        {"sessionId": session_id, "fileId": file_id, "token": token}
+    )
+    conn = _connect(ip, port, protocol, timeout=60)
+    sent = 0
+    try:
+        conn.putrequest("POST", f"/api/localsend/v2/upload?{query}")
+        conn.putheader("Content-Type", "application/octet-stream")
+        conn.putheader("Content-Length", str(size))
+        conn.endheaders()
+        with open(send_path, "rb") as fh:
+            while True:
+                chunk = fh.read(_CHUNK)
+                if not chunk:
+                    break
+                conn.send(chunk)
+                sent += len(chunk)
+                if progress_cb:
+                    progress_cb(sent, size)
+        resp = conn.getresponse()
+        resp.read()
+    finally:
+        conn.close()
+    if resp.status != 200:
+        raise LocalSendError(
+            f"http_{resp.status}", f"ارسال ناموفق بود ({resp.status})."
+        )
+
+
+def send_file(
+    ip: str,
+    port: int,
+    protocol: str,
+    path: str,
+    page: int | None = None,
+    pin: str | None = None,
+    progress_cb=None,
+) -> dict:
+    """Send a whole file, or one extracted PDF page when page given."""
+    src = Path(path)
+    if not src.exists():
+        raise LocalSendError("not_found", "فایل پیدا نشد.")
+    send_path, display_name = src, src.name
+    tmp_dir = None
+    if page:
+        if src.suffix.lower() != ".pdf":
+            raise LocalSendError("not_pdf", "جدا کردن صفحه فقط برای PDF است.")
+        try:
+            send_path = extract_pdf_page(src, int(page))
+        except LocalSendError:
+            raise
+        except Exception as exc:
+            raise LocalSendError(
+                "extract_failed", f"جدا کردن صفحه ناموفق بود: {exc}"
+            ) from exc
+        display_name = send_path.name
+        tmp_dir = send_path.parent
+    protocols = [protocol] if protocol in ("https", "http") else ["https", "http"]
+    last_exc: Exception | None = None
+    try:
+        for proto in protocols:
+            try:
+                _prepare_and_upload(
+                    ip, int(port or PORT), proto, send_path, display_name,
+                    pin, progress_cb,
+                )
+                return {
+                    "sent": True,
+                    "fileName": display_name,
+                    "size": send_path.stat().st_size,
+                    "page": int(page) if page else None,
+                }
+            except LocalSendError:
+                raise  # receiver answered; don't re-prompt via other protocol
+            except (OSError, http.client.HTTPException) as exc:
+                last_exc = exc
+                continue
+        raise LocalSendError(
+            "unreachable",
+            "به دستگاه مقصد وصل نشد؛ مطمئن شوید LocalSend روی آن باز است "
+            "و هر دو روی یک شبکه‌اند.",
+        ) from last_exc
+    finally:
+        if tmp_dir is not None:
+            try:
+                send_path.unlink(missing_ok=True)
+                tmp_dir.rmdir()
+            except OSError:
+                pass
+
+
+# ------------------------------------------------------- direct link share
+# No-install alternative: a temporary HTTP server on the LAN serving
+# one file (or one extracted PDF page) at an unguessable token URL.
+# The receiver just opens the link in any browser and downloads.
+# Auto-stops after the first completed download, after 10 minutes,
+# or when the UI closes the send dialog (share_stop).
+SHARE_TTL_SECONDS = 600
+_share_lock = threading.Lock()
+_share: dict | None = None
+
+
+class _ShareServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class _ShareHandler(BaseHTTPRequestHandler):
+    def _serve(self, head_only: bool) -> None:
+        server = self.server  # _ShareServer with share_* attributes
+        parts = urllib.parse.unquote(
+            urllib.parse.urlparse(self.path).path
+        ).strip("/").split("/")
+        if not parts or not secrets.compare_digest(parts[0], server.share_token):  # type: ignore[attr-defined]
+            self.send_response(404)
+            self.end_headers()
+            return
+        path: Path = server.share_path  # type: ignore[attr-defined]
+        name: str = server.share_name  # type: ignore[attr-defined]
+        try:
+            size = path.stat().st_size
+        except OSError:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header(
+            "Content-Type",
+            mimetypes.guess_type(name)[0] or "application/octet-stream",
+        )
+        self.send_header("Content-Length", str(size))
+        self.send_header(
+            "Content-Disposition",
+            "attachment; filename*=UTF-8''" + urllib.parse.quote(name),
+        )
+        self.end_headers()
+        if head_only:
+            return
+        completed = False
+        try:
+            with open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(_CHUNK)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            self.wfile.flush()
+            completed = True
+        except (OSError, ConnectionError):
+            completed = False  # receiver cancelled; keep link alive
+        if completed:
+            # Stop from another thread: shutdown()/server_close()
+            # must not run inside a handler thread.
+            threading.Timer(0.5, stop_share).start()
+
+    def do_GET(self):  # noqa: N802
+        self._serve(head_only=False)
+
+    def do_HEAD(self):  # noqa: N802
+        self._serve(head_only=True)
+
+    def log_message(self, *_args):  # keep stdout for the protocol
+        pass
+
+
+def stop_share() -> bool:
+    """Stop the direct-link server (if any) and clean temp files."""
+    global _share
+    with _share_lock:
+        share, _share = _share, None
+    if not share:
+        return False
+    timer = share.get("timer")
+    if timer is not None:
+        timer.cancel()
+    server = share["server"]
+    try:
+        server.shutdown()
+        server.server_close()
+    except Exception:
+        pass
+    tmp_dir = share.get("tmp_dir")
+    if tmp_dir is not None:
+        try:
+            share["path"].unlink(missing_ok=True)
+            tmp_dir.rmdir()
+        except OSError:
+            pass
+    return True
+
+
+def start_share(
+    path: str, page: int | None = None, ttl: float = SHARE_TTL_SECONDS
+) -> dict:
+    """Serve a file (or one PDF page) at a token URL on the LAN.
+
+    Returns {url, ip, port, fileName, size, page, expires_in}.
+    Only one share at a time; starting a new one stops the old.
+    """
+    global _share
+    src = Path(path)
+    if not src.exists():
+        raise LocalSendError("not_found", "فایل پیدا نشد.")
+    stop_share()
+    share_path, display_name, tmp_dir = src, src.name, None
+    if page:
+        if src.suffix.lower() != ".pdf":
+            raise LocalSendError("not_pdf", "جدا کردن صفحه فقط برای PDF است.")
+        try:
+            share_path = extract_pdf_page(src, int(page))
+        except LocalSendError:
+            raise
+        except Exception as exc:
+            raise LocalSendError(
+                "extract_failed", f"جدا کردن صفحه ناموفق بود: {exc}"
+            ) from exc
+        display_name = share_path.name
+        tmp_dir = share_path.parent
+    ips = _local_ipv4s()
+    ip = ips[0] if ips else "127.0.0.1"
+    token = secrets.token_urlsafe(24)
+    try:
+        server = _ShareServer(("0.0.0.0", 0), _ShareHandler)
+    except OSError as exc:
+        if tmp_dir is not None:
+            share_path.unlink(missing_ok=True)
+            tmp_dir.rmdir()
+        raise LocalSendError(
+            "share_failed", f"لینک مستقیم ساخته نشد: {exc}"
+        ) from exc
+    port = server.server_address[1]
+    server.share_token = token  # type: ignore[attr-defined]
+    server.share_path = share_path  # type: ignore[attr-defined]
+    server.share_name = display_name  # type: ignore[attr-defined]
+    timer = threading.Timer(max(ttl, 1.0), stop_share)
+    timer.daemon = True
+    with _share_lock:
+        _share = {
+            "server": server,
+            "path": share_path,
+            "tmp_dir": tmp_dir,
+            "timer": timer,
+        }
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    timer.start()
+    url = (
+        f"http://{ip}:{port}/{token}/"
+        + urllib.parse.quote(display_name)
+    )
+    return {
+        "url": url,
+        "ip": ip,
+        "port": port,
+        "fileName": display_name,
+        "size": share_path.stat().st_size,
+        "page": int(page) if page else None,
+        "expires_in": int(ttl),
+    }

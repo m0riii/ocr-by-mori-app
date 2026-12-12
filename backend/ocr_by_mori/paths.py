@@ -66,7 +66,7 @@ def _save_json(path: Path, data: dict) -> None:
 # migrated on load. The update check runs automatically every
 # 10 days (no toggle); only its timestamp is stored.
 DEFAULT_SETTINGS = {
-    "theme": "light",  # "light" | "dark"
+    "theme": "dark",  # "light" | "dark" (default dark)
     "language": "fa",  # "fa" | "en"
     "last_update_check": "",  # ISO timestamp of the last 10-day check
     "github_token": "",
@@ -74,6 +74,9 @@ DEFAULT_SETTINGS = {
     "last_query": "",
     "last_selected_path": "",
     "last_selected_page": 1,
+    # Fixed sender name shown to LocalSend devices (editable in the
+    # send dialog, pencil icon); never random like LocalSend's own.
+    "localsend_alias": "OCR by Mori",
 }
 
 

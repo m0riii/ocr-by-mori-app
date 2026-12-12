@@ -103,9 +103,155 @@ def test_page_preview() -> None:
     print("page preview pdf ok")
 
 
+def test_localsend() -> None:
+    """LocalSend: discovery with no peers returns a list; sending to
+    a fake receiver does prepare-upload + upload with progress; a
+    single PDF page extracts to <stem>-page-<N>.pdf (pdfium-guarded)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from ocr_by_mori import localsend
+
+    devices = localsend.discover(timeout=1.0)
+    assert isinstance(devices, list), devices
+    print("localsend discover ok:", len(devices), "device(s)")
+
+    received: dict = {}
+
+    class FakeReceiver(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b""
+            if self.path.startswith("/api/localsend/v2/prepare-upload"):
+                req = json.loads(raw)
+                received["info"] = req["info"]
+                fid, meta = next(iter(req["files"].items()))
+                received["meta"] = meta
+                body = json.dumps(
+                    {"sessionId": "s1", "files": {fid: "tok1"}}
+                ).encode()
+                self.send_response(200)
+            elif self.path.startswith("/api/localsend/v2/upload"):
+                assert "sessionId=s1" in self.path and "token=tok1" in self.path
+                received["bytes"] = raw
+                body = b"{}"
+                self.send_response(200)
+            else:
+                body = b"{}"
+                self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeReceiver)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-send-"))
+    try:
+        # Editable sender name: fixed once set, blank -> default.
+        assert localsend.set_alias("  حسابداری   Mori ") == "حسابداری Mori"
+        assert localsend.own_info()["alias"] == "حسابداری Mori"
+        src = tmp / "سند.txt"
+        src.write_bytes("hello localsend".encode())
+        progress: list[tuple[int, int]] = []
+        r = localsend.send_file(
+            "127.0.0.1", port, "http", str(src),
+            progress_cb=lambda s, t: progress.append((s, t)),
+        )
+        assert r["sent"] and r["fileName"] == "سند.txt", r
+        assert received["bytes"] == b"hello localsend", received
+        assert received["info"]["alias"] == "حسابداری Mori", received["info"]
+        assert received["meta"]["size"] == len(b"hello localsend")
+        assert progress and progress[-1][0] == progress[-1][1], progress
+        print("localsend send ok")
+
+        # Unreachable peer -> clear error code, not a hang/crash.
+        try:
+            localsend.send_file("127.0.0.1", 9, "http", str(src))
+            raise AssertionError("expected unreachable")
+        except localsend.LocalSendError as exc:
+            assert exc.code == "unreachable", exc.code
+        print("localsend unreachable ok")
+        assert localsend.set_alias("") == "OCR by Mori"
+        print("localsend alias ok")
+
+        # Direct link: token URL serves the file once, then stops;
+        # wrong token 404s; share_stop closes it immediately.
+        import time
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        share = localsend.start_share(str(src))
+        assert share["ip"] and share["port"] and share["fileName"] == "سند.txt"
+        parsed = urllib.parse.urlparse(share["url"])
+        token = parsed.path.strip("/").split("/")[0]
+        assert len(token) >= 24, share["url"]
+        local = f"http://127.0.0.1:{share['port']}{parsed.path}"
+        try:
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{share['port']}/wrong-token/x.txt",
+                timeout=5,
+            )
+            raise AssertionError("expected 404 for wrong token")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404, exc.code
+        with urllib.request.urlopen(local, timeout=5) as resp:
+            assert resp.read() == b"hello localsend"
+            assert "attachment" in resp.headers.get("Content-Disposition", "")
+        for _ in range(30):  # auto-stop after download
+            try:
+                urllib.request.urlopen(local, timeout=2).read()
+            except Exception:
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError("share server did not stop after download")
+        share = localsend.start_share(str(src))
+        assert localsend.stop_share() is True
+        assert localsend.stop_share() is False
+        print("share link ok")
+
+        try:
+            import pypdfium2 as pdfium
+        except ImportError:
+            print("localsend page extract: pypdfium2 missing, skipped")
+            return
+        pdf_path = tmp / "book.pdf"
+        pdf = pdfium.PdfDocument.new()
+        for _ in range(3):
+            pdf.new_page(595, 842)
+        pdf.save(str(pdf_path))
+        pdf.close()
+        page_pdf = localsend.extract_pdf_page(pdf_path, 2)
+        assert page_pdf.name == "book-page-2.pdf", page_pdf
+        doc = pdfium.PdfDocument(str(page_pdf))
+        assert len(doc) == 1
+        doc.close()
+        r = localsend.send_file(
+            "127.0.0.1", port, "http", str(pdf_path), page=3
+        )
+        assert r["fileName"] == "book-page-3.pdf" and r["page"] == 3, r
+        assert received["bytes"][:4] == b"%PDF", received["bytes"][:8]
+        try:
+            localsend.extract_pdf_page(pdf_path, 99)
+            raise AssertionError("expected page_out_of_range")
+        except localsend.LocalSendError as exc:
+            assert exc.code == "page_out_of_range", exc.code
+        print("localsend page extract ok")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def main() -> int:
     test_keyword_search()
     test_page_preview()
+    test_localsend()
     tmp = tempfile.mkdtemp(prefix="ocr-by-mori-smoke-")
     env = dict(os.environ, OCR_BY_MORI_DATA_DIR=tmp)
     proc = subprocess.Popen(
@@ -142,13 +288,14 @@ def main() -> int:
             return msg["result"]
 
     ping = call("ping")
-    assert ping["app_version"] == "0.8", ping
+    assert ping["app_version"] == "0.8.1", ping
     assert ping["engine_version"] == "1.7.0", ping
     assert ping["model_version"] == "v10", ping
     print("ping ok:", ping["app_version"], ping["engine_version"], ping["model_version"])
 
     settings = call("get_settings")
-    assert settings["theme"] == "light", settings
+    assert settings["theme"] == "dark", settings  # default dark
+    assert settings["localsend_alias"] == "OCR by Mori", settings
     settings = call("set_settings", {"patch": {"theme": "dark"}})
     assert settings["theme"] == "dark", settings
     # Session restore keys round-trip through the whitelist.
@@ -163,7 +310,20 @@ def main() -> int:
     assert settings["last_selected_path"] == "C:/docs/book.pdf", settings
     assert settings["last_selected_page"] == 11, settings
     assert call("get_settings")["last_query"] == "سند رسید"
+    settings = call("set_settings", {"patch": {"localsend_alias": "دفتر Mori"}})
+    assert settings["localsend_alias"] == "دفتر Mori", settings
+    assert call("get_settings")["localsend_alias"] == "دفتر Mori"
+    settings = call("set_settings", {"patch": {"localsend_alias": "  "}})
+    assert settings["localsend_alias"] == "OCR by Mori", settings
     print("settings ok")
+
+    share_src = Path(tmp) / "share-me.txt"
+    share_src.write_bytes(b"direct link")
+    share = call("share_link", {"path": str(share_src)})
+    assert share["shared"] and share["url"].startswith("http://"), share
+    assert share["fileName"] == "share-me.txt", share
+    assert call("share_stop")["stopped"] is True
+    print("share commands ok")
 
     assert call("list_folders")["folders"] == []
     status = call("index_status")

@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ocr_by_mori import APP_VERSION, ENGINE_VERSION, MODEL_VERSION, REPO, SUPPORT_EMAIL
 from ocr_by_mori import archive as archive_store
-from ocr_by_mori import engine, engine_update, updater
+from ocr_by_mori import engine, engine_update, localsend, updater
 from ocr_by_mori.indexer import Indexer
 from ocr_by_mori.paths import load_settings, save_settings
 from ocr_by_mori.search_index import SearchIndex, sha1_of
@@ -204,6 +204,7 @@ class Backend:
         self._write_lock = threading.Lock()
         self._index_lock = threading.Lock()
         self.settings = load_settings()
+        localsend.set_alias(self.settings.get("localsend_alias"))
         self.index = SearchIndex()
         self._converting = False
         # Last few page-preview renders, keyed (path, page, mtime).
@@ -332,10 +333,15 @@ class Backend:
             "last_query",
             "last_selected_path",
             "last_selected_page",
+            "localsend_alias",
         ):
             if key in patch:
                 if key == "github_token" and not patch[key]:
                     self.settings.pop("github_token", None)
+                elif key == "localsend_alias":
+                    # Sanitised (trimmed, capped, default when blank)
+                    # and applied to the LocalSend identity at once.
+                    self.settings[key] = localsend.set_alias(patch[key])
                 else:
                     self.settings[key] = patch[key]
         save_settings(self.settings)
@@ -519,6 +525,54 @@ class Backend:
         return done
 
     cmd_convert_file._async = True  # type: ignore[attr-defined]
+
+    # LocalSend: send a file (or one PDF page) to a LAN device
+    def cmd_localsend_discover(self, p: dict) -> dict:
+        return {"devices": localsend.discover(float(p.get("timeout") or 3.5))}
+
+    cmd_localsend_discover._async = True  # type: ignore[attr-defined]
+
+    def cmd_localsend_send(self, p: dict) -> dict:
+        def progress(sent: int, total: int) -> None:
+            self.emit(
+                "localsend_progress",
+                {
+                    "sent": sent,
+                    "total": total,
+                    "percent": int(sent * 100 / total) if total else 100,
+                },
+            )
+
+        try:
+            return localsend.send_file(
+                ip=p["ip"],
+                port=int(p.get("port") or localsend.PORT),
+                protocol=p.get("protocol") or "",
+                path=p["path"],
+                page=int(p["page"]) if p.get("page") else None,
+                pin=p.get("pin") or None,
+                progress_cb=progress,
+            )
+        except localsend.LocalSendError as exc:
+            return {"sent": False, "error_code": exc.code, "error": exc.message}
+
+    cmd_localsend_send._async = True  # type: ignore[attr-defined]
+
+    # Direct link share: no-install LAN download link (token URL).
+    def cmd_share_link(self, p: dict) -> dict:
+        try:
+            result = localsend.start_share(
+                path=p["path"],
+                page=int(p["page"]) if p.get("page") else None,
+            )
+            return {"shared": True, **result}
+        except localsend.LocalSendError as exc:
+            return {"shared": False, "error_code": exc.code, "error": exc.message}
+
+    cmd_share_link._async = True  # type: ignore[attr-defined]
+
+    def cmd_share_stop(self, _p: dict) -> dict:
+        return {"stopped": localsend.stop_share()}
 
     # opening things
     def cmd_open_path(self, p: dict) -> dict:
