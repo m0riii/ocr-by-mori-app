@@ -426,18 +426,21 @@ class Backend:
         except Exception:
             mtime = 0.0
         key = (path, page, mtime)
+        # Serialize renders: pdfium is not thread-safe and concurrent
+        # preview threads hung forever (spinner on reopen, v0.8).
+        # The lock also guards the cache; renders are ~100ms each.
         with self._preview_lock:
             hit = self._preview_cache.get(key)
             if hit is not None:
                 self._preview_cache.move_to_end(key)
                 return hit
-        result = render_page_preview(path, page)
-        if "image_base64" in result:
-            with self._preview_lock:
+            with engine.PDFIUM_LOCK:
+                result = render_page_preview(path, page)
+            if "image_base64" in result:
                 self._preview_cache[key] = result
-                while len(self._preview_cache) > 12:
+                while len(self._preview_cache) > 24:
                     self._preview_cache.popitem(last=False)
-        return result
+            return result
 
     # Rendering must not block the stdin loop / other commands.
     cmd_page_preview._async = True  # type: ignore[attr-defined]
