@@ -65,7 +65,18 @@ _YEH_KAF = str.maketrans({"ي": "ی", "ك": "ک", "ة": "ه"})
 
 
 def _norm_query_word(word: str) -> str:
-    return word.translate(_YEH_KAF).replace('"', "").strip()
+    return word.translate(_YEH_KAF).replace('"', "").strip().lstrip("#").strip()
+
+
+def _query_words(query: str) -> list[str]:
+    """Query -> words, with any leading '#' dropped (hashtag style:
+    «#سند #دومان» searches سند AND دومان)."""
+    words = []
+    for w in re.split(r"\s+", query or ""):
+        w = w.strip().lstrip("#").strip()
+        if w:
+            words.append(w)
+    return words
 
 
 def _word_group(word: str) -> str:
@@ -89,8 +100,7 @@ def _word_group(word: str) -> str:
 
 def build_match(query: str) -> str | None:
     """User query -> FTS5 MATCH expression (word groups AND-ed)."""
-    words = [w for w in re.split(r"\s+", query or "") if w.strip()]
-    groups = [_word_group(w) for w in words]
+    groups = [_word_group(w) for w in _query_words(query)]
     groups = [g for g in groups if g]
     if not groups:
         return None
@@ -291,6 +301,14 @@ class SearchIndex:
 
     # ---------- search ----------
     def search(self, query: str, limit: int = 100) -> list[dict]:
+        """Multi-keyword search («سند دومان» or «#سند #دومان»).
+
+        First page-level AND: all words on the same page, ranked.
+        If that finds nothing and there are 2+ words, fall back to
+        file-level AND: files containing every word somewhere, returning
+        their pages that contain at least one word, ranked.
+        Results carry match_scope 'page' | 'file' (same shape either way).
+        """
         match = build_match(query)
         if not match:
             return []
@@ -303,17 +321,50 @@ class SearchIndex:
             LIMIT ?
         """
         rows = self.conn.execute(sql, (match, limit)).fetchall()
-        results = [dict(r) for r in rows]
-        if not results:
+        results = [dict(r, match_scope="page") for r in rows]
+        if results:
+            return results
+
+        words = _query_words(query)
+        if len(words) >= 2:
+            return self._search_file_level(words, limit)
+        if len(words) == 1:
             # Fallback: prefix search on a single word (partial typing).
-            words = [w for w in re.split(r"\s+", query or "") if w.strip()]
-            if len(words) == 1:
-                term = _norm_query_word(words[0]).replace("\u200c", "")
-                rows = self.conn.execute(
-                    sql, (f'"{term}"*', limit)
-                ).fetchall()
-                results = [dict(r) for r in rows]
+            term = _norm_query_word(words[0]).replace("\u200c", "")
+            if term:
+                rows = self.conn.execute(sql, (f'"{term}"*', limit)).fetchall()
+                results = [dict(r, match_scope="page") for r in rows]
         return results
+
+    def _search_file_level(self, words: list[str], limit: int) -> list[dict]:
+        groups = [g for g in (_word_group(w) for w in words) if g]
+        if len(groups) < 2:
+            return []
+        # Files containing every word (anywhere in the file).
+        file_ids: set[int] | None = None
+        for group in groups:
+            rows = self.conn.execute(
+                "SELECT DISTINCT file_id FROM fts WHERE fts MATCH ?",
+                (group,),
+            ).fetchall()
+            ids = {r["file_id"] for r in rows}
+            file_ids = ids if file_ids is None else file_ids & ids
+            if not file_ids:
+                return []
+        placeholders = ",".join("?" * len(file_ids))
+        match_any = " OR ".join(f"({g})" for g in groups)
+        sql = f"""
+            SELECT f.id AS file_id, f.path, f.title, f.pages, s.page,
+                   snippet(fts, 2, char(1), char(2), '…', 16) AS snippet
+            FROM fts s JOIN files f ON f.id = s.file_id
+            WHERE fts MATCH ? AND s.file_id IN ({placeholders})
+            ORDER BY rank
+            LIMIT ?
+        """
+        rows = self.conn.execute(
+            sql, (match_any, *sorted(file_ids), limit)
+        ).fetchall()
+        return [dict(r, match_scope="file") for r in rows]
 
 
 def sha1_of(path: str | Path, limit_mb: int = 512) -> str | None:
