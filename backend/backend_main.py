@@ -1,0 +1,616 @@
+"""OCR by Mori v0.6 — Python backend sidecar.
+
+The Flutter UI spawns this process (ocr-backend.exe in the release
+zip, or `python backend_main.py` in dev) and talks to it over
+stdin/stdout, one JSON object per line:
+
+  request   {"id": 1, "cmd": "search", "params": {"query": "بانک"}}
+  response  {"id": 1, "ok": true, "result": {...}}
+            {"id": 1, "ok": false, "error": "..."}
+  event     {"event": "index_progress", "data": {"done": 3, "total": 9}}
+
+Long commands (convert_file, check_updates, download_update) run on
+worker threads and emit progress events before their response, so the
+UI never blocks. Indexing runs in the background exactly like v0.5
+(Indexer + watchdog + periodic rescan) and reports via events.
+
+All state (settings.json, archive.json, index.db) lives in the same
+per-user app-data folder as v0.5, so upgrading keeps everything.
+OCR_BY_MORI_DATA_DIR overrides that folder (tests / portable).
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+
+# Make the bundled package importable both frozen and from source.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ocr_by_mori import APP_VERSION, ENGINE_VERSION, MODEL_VERSION, REPO, SUPPORT_EMAIL
+from ocr_by_mori import archive as archive_store
+from ocr_by_mori import engine, engine_update, updater
+from ocr_by_mori.indexer import Indexer
+from ocr_by_mori.paths import load_settings, save_settings
+from ocr_by_mori.search_index import SearchIndex, sha1_of
+
+FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+_TERMINAL_PUNCT = set("….:!؟?؛,،;")  # noqa: RUF001
+
+
+def fa(value) -> str:
+    """Western digits -> Persian digits for display."""
+    return str(value).translate(FA_DIGITS)
+
+
+def reflow_text(text: str) -> str:
+    """Join fragmented OCR lines into flowing paragraphs (v0.5 viewer)."""
+    out: list[str] = []
+    buf = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            if buf:
+                out.append(buf)
+                buf = ""
+            out.append("")
+            continue
+        buf = f"{buf} {line}" if buf else line
+        if line[-1] in _TERMINAL_PUNCT or len(buf) >= 120:
+            out.append(buf)
+            buf = ""
+    if buf:
+        out.append(buf)
+    cleaned: list[str] = []
+    for ln in out:
+        if ln == "" and cleaned and cleaned[-1] == "":
+            continue
+        cleaned.append(ln)
+    return "\n".join(cleaned)
+
+
+# --------------------------------------------------------------- opening
+def pdf_page_url(path: str, page: int) -> str | None:
+    """File URL of a PDF with a #page=N fragment, or None for non-PDFs."""
+    try:
+        p = Path(path).resolve()
+    except Exception:
+        return None
+    if p.suffix.lower() != ".pdf":
+        return None
+    try:
+        return p.as_uri() + f"#page={max(int(page), 1)}"
+    except Exception:
+        return None
+
+
+def find_edge() -> str | None:
+    """Path of Microsoft Edge on Windows, or None when it is missing."""
+    found = shutil.which("msedge")
+    if found:
+        return found
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+        if not base:
+            continue
+        cand = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+def open_path(path: str) -> None:
+    if sys.platform.startswith("win"):
+        os.startfile(path)  # noqa: S606
+    elif sys.platform == "darwin":
+        subprocess.run(["open", path], check=False)  # noqa: S603
+    else:
+        subprocess.run(["xdg-open", path], check=False)  # noqa: S603
+
+
+def open_pdf_at_page(path: str, page: int) -> None:
+    """Open the source PDF directly at the given page (v0.4 behaviour):
+    Edge with file URL + #page=N, default handler as fallback."""
+    if sys.platform.startswith("win"):
+        url = pdf_page_url(path, page)
+        edge = find_edge()
+        if url and edge:
+            try:
+                subprocess.Popen([edge, url])  # noqa: S603
+                return
+            except Exception:
+                pass
+    open_path(path)
+
+
+# ----------------------------------------------------------------- core
+class Backend:
+    def __init__(self, out) -> None:
+        self.out = out
+        self._write_lock = threading.Lock()
+        self._index_lock = threading.Lock()
+        self.settings = load_settings()
+        self.index = SearchIndex()
+        self._converting = False
+        self.indexer = Indexer(
+            SearchIndex(),
+            on_progress=lambda d, t: self.emit(
+                "index_progress", self._index_status(d, t)
+            ),
+            on_event=lambda k, p: self.emit(
+                "index_event", {"kind": k, **(p or {})}
+            ),
+        )
+
+    # ------------------------------------------------------------ io
+    def send(self, obj: dict) -> None:
+        line = json.dumps(obj, ensure_ascii=False)
+        with self._write_lock:
+            self.out.write(line + "\n")
+            self.out.flush()
+
+    def emit(self, event: str, data: dict) -> None:
+        try:
+            self.send({"event": event, "data": data})
+        except Exception:
+            pass
+
+    def _index_status(self, done: int | None = None, total: int | None = None) -> dict:
+        if done is None or total is None:
+            with self._index_lock:
+                stats = self.index.stats()
+            done, total = stats["done"], stats["total"]
+        return {
+            "done": done,
+            "total": total,
+            "paused": self.indexer.paused,
+            "active": bool(total) and done < total,
+        }
+
+    # -------------------------------------------------------- dispatch
+    def handle(self, req: dict) -> None:
+        rid = req.get("id")
+        cmd = req.get("cmd") or ""
+        params = req.get("params") or {}
+        handler = getattr(self, f"cmd_{cmd}", None)
+        if handler is None:
+            self.send({"id": rid, "ok": False, "error": f"unknown command: {cmd}"})
+            return
+        if getattr(handler, "_async", False):
+            threading.Thread(
+                target=self._run_async, args=(rid, handler, params), daemon=True
+            ).start()
+            return
+        try:
+            result = handler(params)
+            self.send({"id": rid, "ok": True, "result": result})
+        except Exception as exc:  # noqa: BLE001
+            self.send({"id": rid, "ok": False, "error": str(exc)})
+
+    def _run_async(self, rid, handler, params) -> None:
+        try:
+            result = handler(params)
+            self.send({"id": rid, "ok": True, "result": result})
+        except Exception as exc:  # noqa: BLE001
+            self.send({"id": rid, "ok": False, "error": str(exc)})
+
+    # -------------------------------------------------------- commands
+    def cmd_ping(self, _p: dict) -> dict:
+        return {
+            "app_version": APP_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "model_version": MODEL_VERSION,
+            "support_email": SUPPORT_EMAIL,
+            "repo": REPO,
+            "engine_note": self._engine_note(),
+        }
+
+    def _engine_note(self) -> str | None:
+        """One-time «موتور کتاب از نسخهٔ X به نسخهٔ Y آپدیت شد» line after
+        a silent auto-update (v0.5), only when the bundled engine really
+        is the new version."""
+        note = self.settings.get("engine_update")
+        if not isinstance(note, dict) or not note.get("to"):
+            return None
+        try:
+            current = updater.bundled_engine_version()
+        except Exception:
+            current = None
+        if current != note["to"]:
+            self.settings.pop("engine_update", None)
+            self.settings.pop("engine_update_shown", None)
+            save_settings(self.settings)
+            return None
+        if self.settings.get("engine_update_shown"):
+            return None
+        self.settings["engine_update_shown"] = True
+        save_settings(self.settings)
+        return (
+            f"موتور کتاب از نسخهٔ {fa(note.get('from') or '?')} "
+            f"به نسخهٔ {fa(note['to'])} آپدیت شد"
+        )
+
+    def cmd_get_settings(self, _p: dict) -> dict:
+        self.settings = load_settings()
+        return dict(self.settings)
+
+    def cmd_set_settings(self, p: dict) -> dict:
+        patch = p.get("patch") or {}
+        for key in ("theme", "auto_update", "github_token"):
+            if key in patch:
+                if key == "github_token" and not patch[key]:
+                    self.settings.pop("github_token", None)
+                else:
+                    self.settings[key] = patch[key]
+        save_settings(self.settings)
+        return dict(self.settings)
+
+    # folders / indexing
+    def cmd_list_folders(self, _p: dict) -> dict:
+        with self._index_lock:
+            return {"folders": self.index.list_folders()}
+
+    def cmd_add_folder(self, p: dict) -> dict:
+        path = p["path"]
+        self.indexer.add_folder(path)
+        return {"folders": self.index.list_folders(), **self._index_status()}
+
+    def cmd_remove_folder(self, p: dict) -> dict:
+        self.indexer.remove_folder(p["path"])
+        return {"folders": self.index.list_folders(), **self._index_status()}
+
+    def cmd_index_status(self, _p: dict) -> dict:
+        return self._index_status()
+
+    def cmd_pause_indexing(self, _p: dict) -> dict:
+        self.indexer.pause()
+        return self._index_status()
+
+    def cmd_resume_indexing(self, _p: dict) -> dict:
+        self.indexer.resume()
+        return self._index_status()
+
+    def cmd_rescan(self, _p: dict) -> dict:
+        return self.indexer.rescan()
+
+    # search + history
+    def cmd_search(self, p: dict) -> dict:
+        """Live search as the user types. History is recorded ONLY when
+        params.record is true (the UI sends that on submit / Enter /
+        history-chip click) — v0.5 bug: every keystroke fragment was
+        saved as its own history chip."""
+        query = (p.get("query") or "").strip()
+        if not query:
+            return {"results": []}
+        with self._index_lock:
+            results = self.index.search(query, int(p.get("limit") or 100))
+            if p.get("record"):
+                try:
+                    self.index.record_search(query, len(results))
+                except Exception:
+                    pass
+        for r in results:
+            r["snippet"] = reflow_text(r.get("snippet") or "")
+        return {"results": results}
+
+    def cmd_history_list(self, p: dict) -> dict:
+        with self._index_lock:
+            return {"history": self.index.list_history(int(p.get("limit") or 8))}
+
+    def cmd_history_add(self, p: dict) -> dict:
+        with self._index_lock:
+            self.index.record_search(p.get("query") or "", int(p.get("result_count") or 0))
+            return {"history": self.index.list_history(8)}
+
+    def cmd_history_clear(self, _p: dict) -> dict:
+        with self._index_lock:
+            self.index.clear_history()
+        return {"history": []}
+
+    # archive / viewer
+    def cmd_archive_list(self, _p: dict) -> dict:
+        with self._index_lock:
+            files = self.index.list_files()
+        return {"files": files, "books": archive_store.load_archive()}
+
+    def cmd_get_book_pages(self, p: dict) -> dict:
+        file_id = int(p["file_id"])
+        with self._index_lock:
+            row = self.index.conn.execute(
+                "SELECT * FROM files WHERE id=?", (file_id,)
+            ).fetchone()
+            pages = self.index.get_file_text(file_id)
+        if row is None:
+            raise ValueError("file not found")
+        return {
+            "file": dict(row),
+            "pages": [
+                {"page": pg["page"], "text": reflow_text(pg["text"])}
+                for pg in pages
+            ],
+        }
+
+    def cmd_delete_book(self, p: dict) -> dict:
+        if p.get("file_id"):
+            with self._index_lock:
+                self.index.remove_file(int(p["file_id"]))
+        if p.get("source"):
+            archive_store.remove_by_source(p["source"])
+        return {"deleted": True}
+
+    # conversion (async, progress events)
+    def cmd_convert_file(self, p: dict) -> dict:
+        src = Path(p["path"])
+        if self._converting:
+            raise ValueError("تبدیل دیگری در حال انجام است.")
+        if not src.exists():
+            raise ValueError("فایل پیدا نشد.")
+        self._converting = True
+        try:
+            result = engine.convert_book(
+                src,
+                status_cb=lambda s: self.emit("convert_status", {"text": s}),
+                progress_cb=lambda done, total: self.emit(
+                    "convert_progress", {"done": done, "total": total}
+                ),
+            )
+        except Exception as exc:
+            self.emit("convert_error", {"error": str(exc)})
+            raise
+        finally:
+            self._converting = False
+        entry = archive_store.add_book(
+            title=result["title"],
+            source=result["source"],
+            pages=result["pages"],
+            out_dir=result["out_dir"],
+            epub=result["epub"],
+            html=result["html"],
+            searchable_pdf=result["searchable_pdf"],
+            text_file=result["text_file"],
+        )
+        # Index the converted book too, so it is searchable right away.
+        row = None
+        try:
+            idx = SearchIndex()
+            st = Path(result["source"]).stat()
+            file_id = idx.register_file(
+                result["source"], st.st_size, st.st_mtime, result["title"]
+            )
+            idx.store_indexed_text(
+                file_id,
+                result.get("page_texts") or [],
+                sha1=sha1_of(result["source"]),
+                outputs={
+                    "epub": result["epub"],
+                    "html": result["html"],
+                    "searchable_pdf": result["searchable_pdf"],
+                    "text_file": result["text_file"],
+                },
+            )
+            row = idx.file_row(result["source"])
+        except Exception:
+            row = None
+        done = {"book": row or entry}
+        self.emit("convert_done", done)
+        return done
+
+    cmd_convert_file._async = True  # type: ignore[attr-defined]
+
+    # opening things
+    def cmd_open_path(self, p: dict) -> dict:
+        open_path(p["path"])
+        return {"opened": True}
+
+    def cmd_open_pdf_at_page(self, p: dict) -> dict:
+        open_pdf_at_page(p["path"], int(p.get("page") or 1))
+        return {"opened": True}
+
+    def cmd_open_url(self, p: dict) -> dict:
+        webbrowser.open(p["url"])
+        return {"opened": True}
+
+    # updates
+    def cmd_check_updates(self, p: dict) -> dict:
+        manual = bool(p.get("manual"))
+        result = updater.check_updates(
+            github_token=self.settings.get("github_token") or None
+        )
+        result["app_text"], result["engine_text"] = self._update_texts(result)
+        # Never leak asset internals the UI does not need beyond name/url.
+        asset = updater.asset_for_current_platform(result.get("app_assets") or [])
+        result["asset"] = (
+            {"name": asset.get("name"), "url": asset.get("browser_download_url")}
+            if asset
+            else None
+        )
+        result.pop("app_assets", None)
+        if manual:
+            self.settings.pop("engine_update", None)
+            self.settings.pop("engine_update_shown", None)
+            save_settings(self.settings)
+        elif result.get("app_newer"):
+            self._auto_install_update(result, asset)
+        return result
+
+    cmd_check_updates._async = True  # type: ignore[attr-defined]
+
+    def _update_texts(self, result: dict) -> tuple[str, str]:
+        """The two settings status lines, wording carried over from v0.5.
+        A failed app check is never reported as «up to date»."""
+        if result.get("offline"):
+            return (
+                "بررسی به‌روزرسانی ناموفق بود (آفلاین).",
+                "بررسی به‌روزرسانی ناموفق بود (آفلاین).",
+            )
+        if result.get("app_check_error"):
+            err = result["app_check_error"]
+            if err == "private_or_not_found":
+                app_text = (
+                    "بررسی نسخهٔ برنامه ناموفق بود — مخزن پیدا نشد."
+                    if self.settings.get("github_token")
+                    else "بررسی نسخهٔ برنامه ممکن نشد — مخزن خصوصی است؛ "
+                    "توکن GitHub را در تنظیمات وارد کنید."
+                )
+            elif err == "rate_limited":
+                app_text = (
+                    "بررسی نسخهٔ برنامه ناموفق بود — محدودیت GitHub؛ "
+                    "کمی بعد دوباره امتحان کنید."
+                )
+            else:
+                app_text = f"بررسی نسخهٔ برنامه ناموفق بود ({err})."
+            engine_text = (
+                f"موتور جدید Ketab OCR نسخهٔ {fa(result['engine_latest'])} منتشر شده است."
+                if result.get("engine_newer")
+                else "موتور به‌روز است ✓"
+            )
+            return app_text, engine_text
+        if result.get("app_newer"):
+            app_text = f"نسخهٔ جدید برنامه {fa(result['app_latest'])} منتشر شده است."
+            engine_text = (
+                f"موتور جدید Ketab OCR نسخهٔ {fa(result['engine_latest'])} "
+                "منتشر شده — همراه نسخهٔ جدید برنامه می‌آید."
+                if result.get("engine_newer")
+                else "موتور به‌روز است ✓"
+            )
+            return app_text, engine_text
+        if result.get("engine_newer"):
+            return (
+                "برنامه به‌روز است ✓",
+                f"موتور جدید Ketab OCR نسخهٔ {fa(result['engine_latest'])} "
+                "منتشر شده — نسخهٔ جدید برنامه به‌زودی می‌آید.",
+            )
+        return "برنامه به‌روز است ✓", "موتور به‌روز است ✓"
+
+    def _auto_install_update(self, result: dict, asset: dict | None) -> None:
+        """Silent auto-update (Telegram-style): background download,
+        silent install, UI exits on the auto_update_ready event and the
+        updater script relaunches the app."""
+        if not asset:
+            return
+        if result.get("engine_newer") and result.get("engine_latest"):
+            self.settings["engine_update"] = {
+                "from": updater.bundled_engine_version(),
+                "to": result["engine_latest"],
+            }
+            self.settings["engine_update_shown"] = False
+            save_settings(self.settings)
+
+        def _work() -> None:
+            try:
+                import tempfile
+
+                dest = Path(tempfile.gettempdir()) / (
+                    asset.get("name") or "ocr-by-mori-update"
+                )
+                updater.download_file(asset["browser_download_url"], dest)
+                updater.install_update(dest)
+                self.emit("auto_update_ready", {})
+            except Exception:
+                pass  # silent: the next daily check retries
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def cmd_auto_update_tick(self, _p: dict) -> dict:
+        """Called by the UI at startup and daily at 09:00. Runs the
+        silent check at most once per day when auto-update is on."""
+        if not self.settings.get("auto_update", True):
+            return {"ran": False}
+        today = datetime.date.today().isoformat()
+        if self.settings.get("last_auto_check") == today:
+            return {"ran": False}
+        self.settings["last_auto_check"] = today
+        save_settings(self.settings)
+        threading.Thread(
+            target=lambda: self.cmd_check_updates({"manual": False}),
+            daemon=True,
+        ).start()
+        return {"ran": True}
+
+    def cmd_download_update(self, p: dict) -> dict:
+        import tempfile
+
+        dest = Path(tempfile.gettempdir()) / (p.get("name") or "ocr-by-mori-update")
+        updater.download_file(
+            p["url"],
+            dest,
+            progress_cb=lambda done, total: self.emit(
+                "update_progress", {"done": done, "total": total}
+            ),
+        )
+        return {"path": str(dest)}
+
+    cmd_download_update._async = True  # type: ignore[attr-defined]
+
+    def cmd_install_update(self, p: dict) -> dict:
+        message = updater.install_update(Path(p["path"]))
+        return {"message": message}
+
+    # engine update (Settings -> «موتور کتاب»)
+    def cmd_engine_info(self, _p: dict) -> dict:
+        return engine_update.engine_info()
+
+    def cmd_check_engine_update(self, _p: dict) -> dict:
+        return engine_update.check_engine_update()
+
+    cmd_check_engine_update._async = True  # type: ignore[attr-defined]
+
+    def cmd_update_engine(self, _p: dict) -> dict:
+        return engine_update.update_engine(
+            progress_cb=lambda done, total: self.emit(
+                "engine_update_progress", {"done": done, "total": total}
+            )
+        )
+
+    cmd_update_engine._async = True  # type: ignore[attr-defined]
+
+    def cmd_reload_models(self, _p: dict) -> dict:
+        engine.reload_models()
+        return {"reloaded": True, **engine_update.engine_info()}
+
+    def cmd_shutdown(self, _p: dict) -> dict:
+        threading.Timer(0.2, lambda: os._exit(0)).start()
+        return {"bye": True}
+
+
+def main() -> None:
+    # JSON lines on stdout must never mix with stray prints: force
+    # UTF-8 and keep stdout for the protocol only.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+        sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    backend = Backend(sys.stdout)
+    backend.emit(
+        "ready",
+        {
+            "app_version": APP_VERSION,
+            "engine_version": ENGINE_VERSION,
+            "model_version": MODEL_VERSION,
+        },
+    )
+    threading.Timer(1.0, backend.indexer.start).start()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except Exception:
+            continue
+        backend.handle(req)
+    try:
+        backend.indexer.stop()
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    main()
