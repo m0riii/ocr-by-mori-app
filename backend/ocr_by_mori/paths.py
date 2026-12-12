@@ -60,14 +60,14 @@ def _save_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
-# Keys match what the v0.5 UI actually wrote (theme / auto_update /
-# github_token / last_auto_check / engine_update*), so an existing
-# settings.json keeps working. "appearance"/"auto_check_updates" were
-# legacy defaults that nothing read; they are migrated on load.
+# Keys match what earlier UIs wrote (theme / github_token /
+# engine_update*), so an existing settings.json keeps working.
+# "appearance" was a legacy default that nothing read; it is
+# migrated on load. The update check runs automatically every
+# 10 days (no toggle); only its timestamp is stored.
 DEFAULT_SETTINGS = {
     "theme": "light",  # "light" | "dark"
-    "auto_update": True,
-    "last_auto_check": "",  # ISO date, e.g. "2026-12-09"
+    "last_update_check": "",  # ISO timestamp of the last 10-day check
     "github_token": "",
 }
 
@@ -78,8 +78,12 @@ def load_settings() -> dict:
     merged.update(settings)
     if "theme" not in settings and settings.get("appearance") in ("light", "dark"):
         merged["theme"] = settings["appearance"]
-    if "auto_update" not in settings and "auto_check_updates" in settings:
-        merged["auto_update"] = bool(settings["auto_check_updates"])
+    # Legacy auto-update keys are dropped: the check is automatic
+    # every 10 days now, with no toggle.
+    if not merged.get("last_update_check") and settings.get("last_auto_check"):
+        merged["last_update_check"] = settings["last_auto_check"]
+    for legacy in ("auto_update", "auto_check_updates", "last_auto_check"):
+        merged.pop(legacy, None)
     return merged
 
 
