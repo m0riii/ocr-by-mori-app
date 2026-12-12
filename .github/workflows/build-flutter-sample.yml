@@ -1,0 +1,55 @@
+name: Build Flutter sample
+
+# Builds a runnable Windows zip of the Flutter look-and-feel sample
+# and publishes it as the `samples-v1` release.
+# The Windows runner is generated in CI with `flutter create`, so the
+# repo only carries lib/main.dart and pubspec.yaml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "flutter-sample/**"
+      - ".github/workflows/build-flutter-sample.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-flutter:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - name: Generate Windows runner and apply sample sources
+        shell: pwsh
+        run: |
+          flutter create --platforms=windows --project-name ocr_by_mori_sample app
+          Copy-Item flutter-sample/lib/main.dart app/lib/main.dart -Force
+          Copy-Item flutter-sample/pubspec.yaml app/pubspec.yaml -Force
+          New-Item -ItemType Directory -Force -Path app/assets/fonts | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/google/fonts/raw/main/ofl/vazirmatn/Vazirmatn%5Bwght%5D.ttf' -OutFile 'app/assets/fonts/Vazirmatn.ttf'
+          Invoke-WebRequest -Uri 'https://github.com/google/fonts/raw/main/ofl/archivoblack/ArchivoBlack-Regular.ttf' -OutFile 'app/assets/fonts/ArchivoBlack-Regular.ttf'
+      - name: Build Flutter for Windows
+        shell: pwsh
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build windows --release
+      - name: Zip Flutter bundle
+        shell: pwsh
+        run: |
+          Compress-Archive -Path 'app/build/windows/x64/runner/Release/*' -DestinationPath 'ocr-flutter-sample-windows.zip'
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create samples-v1 ocr-flutter-sample-windows.zip --title "UI samples" --notes "Runnable Windows build of the Flutter main-screen sample for OCR by Mori." 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload samples-v1 ocr-flutter-sample-windows.zip --clobber
+          }
