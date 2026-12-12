@@ -259,34 +259,38 @@ class Tokens {
   const Tokens(this.dark);
   List<Color> get bgGradient => dark
       ? const [Color(0xFF0B1220), Color(0xFF1E293B), Color(0xFF1E1B4B)]
-      : const [Color(0xFFDBEAFE), Color(0xFFE0E7FF), Color(0xFFEDE9FE)];
-  Color get textPrimary => dark ? Colors.white : const Color(0xFF0F172A);
+      : const [Color(0xFFF3EFE7), Color(0xFFEDE8DC), Color(0xFFE4DFD2)];
+  Color get textPrimary => dark ? Colors.white : const Color(0xFF2E3440);
   Color get textBody =>
-      dark ? const Color(0xFFCBD5E1) : const Color(0xFF374151);
+      dark ? const Color(0xFFCBD5E1) : const Color(0xFF454C59);
   Color get textMuted =>
       dark ? const Color(0xFF94A3B8) : const Color(0xFF6B7280);
-  Color get accent => dark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
-  Color get fieldBg =>
-      dark ? const Color.fromRGBO(255, 255, 255, 0.08) : Colors.white;
+  Color get accent => dark ? const Color(0xFF60A5FA) : const Color(0xFF3B6EA5);
+  Color get fieldBg => dark
+      ? const Color.fromRGBO(255, 255, 255, 0.08)
+      : const Color(0xFFFAF7F0);
   Color get fieldBorder => dark
       ? const Color.fromRGBO(255, 255, 255, 0.16)
-      : const Color(0xFFBFDBFE);
-  Color get chipBg =>
-      dark ? const Color.fromRGBO(255, 255, 255, 0.08) : Colors.white;
+      : const Color(0xFFD8D2C4);
+  Color get chipBg => dark
+      ? const Color.fromRGBO(255, 255, 255, 0.08)
+      : const Color(0xFFFAF7F0);
   Color get chipBorder => dark
       ? const Color.fromRGBO(255, 255, 255, 0.14)
-      : const Color(0xFFE5E7EB);
-  Color get cardBg =>
-      dark ? const Color.fromRGBO(255, 255, 255, 0.07) : Colors.white;
+      : const Color(0xFFDDD6C8);
+  Color get cardBg => dark
+      ? const Color.fromRGBO(255, 255, 255, 0.07)
+      : const Color(0xFFFAF7F0);
   Color get cardBorder => dark
       ? const Color.fromRGBO(255, 255, 255, 0.14)
-      : const Color(0xFFBFDBFE);
+      : const Color(0xFFD8D2C4);
   Color get selectedBg =>
-      dark ? const Color(0xFF1E2A45) : const Color(0xFFDBEAFE);
+      dark ? const Color(0xFF1E2A45) : const Color(0xFFE8E2D2);
   Color get highlightBg =>
-      dark ? const Color.fromRGBO(251, 191, 36, 0.35) : const Color(0xFFFDE68A);
-  Color get iconBtnBg =>
-      dark ? const Color.fromRGBO(255, 255, 255, 0.08) : Colors.white;
+      dark ? const Color.fromRGBO(251, 191, 36, 0.35) : const Color(0xFFF2DFA7);
+  Color get iconBtnBg => dark
+      ? const Color.fromRGBO(255, 255, 255, 0.08)
+      : const Color(0xFFFAF7F0);
   Color get iconColor => dark ? Colors.white : const Color(0xFF374151);
   static const blueGradient = [Color(0xFF2563EB), Color(0xFF3B82F6)];
 }
@@ -734,7 +738,9 @@ class _OcrAppState extends State<OcrApp> {
           brightness: _dark ? Brightness.dark : Brightness.light,
         ),
         dialogTheme: DialogThemeData(
-          backgroundColor: _dark ? const Color(0xFF1E293B) : Colors.white,
+          backgroundColor: _dark
+              ? const Color(0xFF1E293B)
+              : const Color(0xFFFAF7F0),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
@@ -3033,7 +3039,7 @@ class _FolderStackState extends State<_FolderStack> {
   Widget _menuCard() {
     final t = widget.tokens;
     return Material(
-      color: t.dark ? const Color(0xFF16233D) : Colors.white,
+      color: t.dark ? const Color(0xFF16233D) : const Color(0xFFFAF7F0),
       elevation: 18,
       shadowColor: Colors.black.withValues(alpha: 0.45),
       borderRadius: BorderRadius.circular(16),
