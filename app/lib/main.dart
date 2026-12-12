@@ -133,6 +133,7 @@ class L10n {
         'نسخهٔ جدید برنامه {v} منتشر شده است — از تنظیمات به‌روزرسانی کنید',
     'updateAvailableEngine':
         'موتور جدید Ketab OCR نسخهٔ {v} منتشر شده است — از تنظیمات آپدیت کنید',
+    'newBadge': 'جدید',
     'repoLine': 'مخزن: github.com/{repo}',
     'languageSection': 'زبان / Language',
   };
@@ -224,6 +225,7 @@ class L10n {
         'A new app version {v} is available — update from Settings',
     'updateAvailableEngine':
         'A new Ketab OCR engine {v} is available — update from Settings',
+    'newBadge': 'NEW',
     'repoLine': 'Repository: github.com/{repo}',
     'languageSection': 'زبان / Language',
   };
@@ -288,6 +290,44 @@ class Tokens {
   static const blueGradient = [Color(0xFF2563EB), Color(0xFF3B82F6)];
 }
 
+/// Small blue pill shown next to a section (or on the settings gear)
+/// when an app/engine update is available: «جدید» / "NEW".
+class _NewBadge extends StatelessWidget {
+  final bool compact;
+  const _NewBadge({this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 5 : 8,
+        vertical: compact ? 1 : 2,
+      ),
+      decoration: BoxDecoration(
+        color: const Color(0xFF3B82F6),
+        borderRadius: BorderRadius.circular(999),
+        border: compact ? Border.all(color: Colors.white, width: 1.2) : null,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x553B82F6),
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Text(
+        tr('newBadge'),
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: compact ? 8 : 11,
+          fontWeight: FontWeight.w800,
+          height: 1.25,
+        ),
+      ),
+    );
+  }
+}
+
 class OcrApp extends StatefulWidget {
   final bool startDark;
   const OcrApp({super.key, required this.startDark});
@@ -323,6 +363,13 @@ class _OcrAppState extends State<OcrApp> {
     'active': false,
   };
   String _statusText = '';
+  // Update-available flags driving the «جدید»/NEW badges on the
+  // settings gear and inside Settings. Set by the 10-day background
+  // check event and by manual checks in Settings (via callback).
+  bool _appUpdateAvailable = false;
+  bool _engineUpdateAvailable = false;
+  String? _appUpdateVersion;
+  String? _engineUpdateVersion;
   double? _convertProgress;
   bool _converting = false;
   Timer? _searchDebounce;
@@ -397,12 +444,23 @@ class _OcrAppState extends State<OcrApp> {
           });
         });
       case 'update_available':
-        // Subtle notice only; installing stays a manual Settings action.
-        setState(
-          () => _statusText = e.data['app_newer'] == true
+        // Subtle notice + NEW badges; installing stays a manual
+        // Settings action. Only ever set flags here (never clear):
+        // this check compares engine package versions, so a known
+        // model-only engine update must not be wiped by it.
+        setState(() {
+          if (e.data['app_newer'] == true) {
+            _appUpdateAvailable = true;
+            _appUpdateVersion = '${e.data['app_latest'] ?? ''}';
+          }
+          if (e.data['engine_newer'] == true) {
+            _engineUpdateAvailable = true;
+            _engineUpdateVersion = '${e.data['engine_latest'] ?? ''}';
+          }
+          _statusText = e.data['app_newer'] == true
               ? tr('updateAvailableApp', {'v': fa(e.data['app_latest'])})
-              : tr('updateAvailableEngine', {'v': fa(e.data['engine_latest'])}),
-        );
+              : tr('updateAvailableEngine', {'v': fa(e.data['engine_latest'])});
+        });
       case 'backend_dead':
         if (_ready) {
           setState(() => _statusText = tr('backendClosed'));
@@ -804,10 +862,21 @@ class _OcrAppState extends State<OcrApp> {
             onTap: () => _setTheme(!_dark),
           ),
           const SizedBox(width: 8),
-          _iconButton(
-            Icons.settings_outlined,
-            tooltip: tr('settings'),
-            onTap: _openSettings,
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              _iconButton(
+                Icons.settings_outlined,
+                tooltip: tr('settings'),
+                onTap: _openSettings,
+              ),
+              if (_appUpdateAvailable || _engineUpdateAvailable)
+                const PositionedDirectional(
+                  top: -6,
+                  end: -8,
+                  child: IgnorePointer(child: _NewBadge(compact: true)),
+                ),
+            ],
           ),
         ],
       ),
@@ -1473,6 +1542,21 @@ class _OcrAppState extends State<OcrApp> {
   }
 
   // -------------------------------------------------------------- settings
+  void _setUpdateState({
+    required bool appAvailable,
+    required bool engineAvailable,
+    String? appVersion,
+    String? engineVersion,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      _appUpdateAvailable = appAvailable;
+      _engineUpdateAvailable = engineAvailable;
+      _appUpdateVersion = appVersion;
+      _engineUpdateVersion = engineVersion;
+    });
+  }
+
   Future<void> _openSettings() async {
     _settings = await _backend.call('get_settings');
     if (!mounted) return;
@@ -1496,6 +1580,11 @@ class _OcrAppState extends State<OcrApp> {
           });
         },
         onSettingsChanged: (s) => _settings = s,
+        appUpdateAvailable: _appUpdateAvailable,
+        engineUpdateAvailable: _engineUpdateAvailable,
+        appUpdateVersion: _appUpdateVersion,
+        engineUpdateVersion: _engineUpdateVersion,
+        onUpdateStateChanged: _setUpdateState,
         confirm: _confirm,
         showError: _showError,
       ),
@@ -2044,6 +2133,17 @@ class _SettingsDialog extends StatefulWidget {
   final Future<void> Function(bool dark) onTheme;
   final Future<void> Function(String lang) onLanguage;
   final void Function(Map<String, dynamic>) onSettingsChanged;
+  final bool appUpdateAvailable;
+  final bool engineUpdateAvailable;
+  final String? appUpdateVersion;
+  final String? engineUpdateVersion;
+  final void Function({
+    required bool appAvailable,
+    required bool engineAvailable,
+    String? appVersion,
+    String? engineVersion,
+  })
+  onUpdateStateChanged;
   final Future<bool> Function(String, String) confirm;
   final void Function(String) showError;
   const _SettingsDialog({
@@ -2055,6 +2155,11 @@ class _SettingsDialog extends StatefulWidget {
     required this.onTheme,
     required this.onLanguage,
     required this.onSettingsChanged,
+    required this.appUpdateAvailable,
+    required this.engineUpdateAvailable,
+    required this.appUpdateVersion,
+    required this.engineUpdateVersion,
+    required this.onUpdateStateChanged,
     required this.confirm,
     required this.showError,
   });
@@ -2071,6 +2176,12 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   bool _checkingApp = false;
   bool _checkingEngine = false;
   bool _updatingEngine = false;
+  // NEW-badge flags, seeded from the app state (10-day check) and
+  // kept in sync back to it after manual checks / installs.
+  late bool _appUpdateAvailable;
+  late bool _engineUpdateAvailable;
+  String? _appUpdateVersion;
+  String? _engineUpdateVersion;
   double? _engineProgress;
   StreamSubscription<BackendEvent>? _sub;
 
@@ -2083,6 +2194,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     super.initState();
     _dark = widget.dark;
     _lang = L10n.lang;
+    _appUpdateAvailable = widget.appUpdateAvailable;
+    _engineUpdateAvailable = widget.engineUpdateAvailable;
+    _appUpdateVersion = widget.appUpdateVersion;
+    _engineUpdateVersion = widget.engineUpdateVersion;
     _sub = widget.backend.events.listen((e) {
       if (!mounted) return;
       if (e.name == 'engine_update_progress') {
@@ -2113,10 +2228,29 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     super.dispose();
   }
 
+  void _reportUpdateState() {
+    widget.onUpdateStateChanged(
+      appAvailable: _appUpdateAvailable,
+      engineAvailable: _engineUpdateAvailable,
+      appVersion: _appUpdateVersion,
+      engineVersion: _engineUpdateVersion,
+    );
+  }
+
   Future<void> _loadEngineInfo() async {
     try {
       final info = await widget.backend.call('engine_info');
-      if (mounted) setState(() => _engineInfo = info);
+      // engine_info always reports update_available:false; keep a
+      // known-available update (badge + update button) intact.
+      if (mounted) {
+        setState(
+          () => _engineInfo = {
+            ...info,
+            'update_available':
+                _engineUpdateAvailable || info['update_available'] == true,
+          },
+        );
+      }
     } catch (_) {}
   }
 
@@ -2137,7 +2271,23 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         if (_engineUpdateText.isEmpty) {
           _engineUpdateText = '${r['engine_text'] ?? ''}';
         }
+        // NEW badges: app result is authoritative when the check
+        // actually ran; a failed/offline check keeps the old badge.
+        // Engine only ever turns on here (package-version check must
+        // not wipe a known model-only update).
+        if (r['offline'] != true && r['app_check_error'] == null) {
+          _appUpdateAvailable = r['app_newer'] == true;
+          _appUpdateVersion = _appUpdateAvailable
+              ? '${r['app_latest'] ?? ''}'
+              : null;
+        }
+        if (r['engine_newer'] == true) {
+          _engineUpdateAvailable = true;
+          _engineUpdateVersion = '${r['engine_latest'] ?? ''}';
+          _engineInfo = {..._engineInfo, 'update_available': true};
+        }
       });
+      _reportUpdateState();
       if (r['app_newer'] == true) {
         await _offerAppUpdate(r);
       }
@@ -2165,6 +2315,12 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           'path': dl['path'],
         });
         if (!mounted) return;
+        // Installed: clear the NEW badge before restarting.
+        setState(() {
+          _appUpdateAvailable = false;
+          _appUpdateVersion = null;
+        });
+        _reportUpdateState();
         await widget.confirm(tr('update'), '${inst['message']}');
         exit(0);
       } catch (e) {
@@ -2196,7 +2352,15 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       setState(() {
         _engineInfo = {..._engineInfo, ...r};
         _engineUpdateText = '${r['text'] ?? ''}';
+        // Authoritative unless offline (keep the old badge then).
+        if (r['offline'] != true) {
+          _engineUpdateAvailable = r['update_available'] == true;
+          _engineUpdateVersion = _engineUpdateAvailable
+              ? '${r['package_latest'] ?? r['reader_latest'] ?? ''}'
+              : null;
+        }
       });
+      _reportUpdateState();
     } catch (e) {
       if (mounted)
         setState(() => _engineUpdateText = tr('errorPrefix', {'e': e}));
@@ -2217,7 +2381,13 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       setState(() {
         _engineInfo = {..._engineInfo, ...r};
         _engineUpdateText = '${r['text'] ?? ''}';
+        // Updated: clear the NEW badge.
+        if (r['update_available'] != true) {
+          _engineUpdateAvailable = false;
+          _engineUpdateVersion = null;
+        }
       });
+      _reportUpdateState();
       await _loadEngineInfo();
     } catch (e) {
       if (mounted)
@@ -2232,27 +2402,35 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     }
   }
 
-  Widget _section(String title, {bool first = false}) => Padding(
-    padding: EdgeInsets.only(top: first ? 2 : 18, bottom: 6),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!first) ...[
-          Divider(height: 1, color: t.fieldBorder),
-          const SizedBox(height: 14),
-        ],
-        Text(
-          title,
-          textAlign: TextAlign.start,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            color: t.textPrimary,
-          ),
+  Widget _section(String title, {bool first = false, bool badge = false}) =>
+      Padding(
+        padding: EdgeInsets.only(top: first ? 2 : 18, bottom: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!first) ...[
+              Divider(height: 1, color: t.fieldBorder),
+              const SizedBox(height: 14),
+            ],
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.start,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: t.textPrimary,
+                    ),
+                  ),
+                ),
+                if (badge) ...[const SizedBox(width: 8), const _NewBadge()],
+              ],
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 
   Widget _line(String text, {double size = 14}) => Padding(
     padding: const EdgeInsets.only(bottom: 4),
@@ -2269,7 +2447,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         _engineInfo['engine_version'] ?? widget.ping['engine_version'];
     final modelVersion =
         _engineInfo['model_version'] ?? widget.ping['model_version'];
-    final engineUpdateAvailable = _engineInfo['update_available'] == true;
+    final engineUpdateAvailable =
+        _engineUpdateAvailable || _engineInfo['update_available'] == true;
     return Directionality(
       textDirection: L10n.dir,
       child: AlertDialog(
@@ -2315,7 +2494,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       },
                     ),
                     // ---- Ketab OCR engine core ----
-                    _section(tr('engineSection')),
+                    _section(
+                      tr('engineSection'),
+                      badge: _engineUpdateAvailable,
+                    ),
                     _line(tr('engineVersionLine', {'v': fa(engineVersion)})),
                     _line(
                       tr('readerModelLine', {'v': fa(modelVersion)}),
@@ -2366,7 +2548,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       },
                     ),
                     // ---- app version (GitHub releases) ----
-                    _section(tr('appVersionSection')),
+                    _section(
+                      tr('appVersionSection'),
+                      badge: _appUpdateAvailable,
+                    ),
                     _line(
                       tr('appVersionLine', {
                         'v': fa(widget.ping['app_version']),
