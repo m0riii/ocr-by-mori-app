@@ -58,8 +58,54 @@ def test_keyword_search() -> None:
     print("keyword search ok")
 
 
+def test_page_preview() -> None:
+    """Page preview: image files downscale to JPEG; PDFs render via
+    pypdfium2 when available; errors come back as {"error": ...}."""
+    import base64
+
+    from backend_main import render_page_preview
+
+    tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-preview-"))
+    assert "error" in render_page_preview(str(tmp / "nope.pdf"), 1)
+    assert "error" in render_page_preview(__file__, 1)
+
+    try:
+        from PIL import Image
+    except ImportError:
+        print("page preview: PIL missing, image test skipped")
+    else:
+        img = tmp / "scan.png"
+        Image.new("RGB", (1600, 2200), (240, 240, 235)).save(img)
+        r = render_page_preview(str(img), 1)
+        assert r["page"] == 1 and r["pages"] == 1, r
+        jpeg = base64.b64decode(r["image_base64"])
+        assert jpeg[:2] == b"\xff\xd8", jpeg[:8]  # JPEG magic
+        with Image.open(__import__("io").BytesIO(jpeg)) as out:
+            assert out.width == 760, out.size
+        print("page preview image ok")
+
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        print("page preview: pypdfium2 missing locally, PDF test skipped")
+        return
+    pdf_path = tmp / "doc.pdf"
+    pdf = pdfium.PdfDocument.new()
+    pdf.new_page(595, 842)
+    pdf.new_page(595, 842)
+    pdf.save(str(pdf_path))
+    pdf.close()
+    r = render_page_preview(str(pdf_path), 2)
+    assert r["page"] == 2 and r["pages"] == 2, r
+    assert base64.b64decode(r["image_base64"])[:2] == b"\xff\xd8"
+    # Out-of-range page clamps instead of erroring.
+    assert render_page_preview(str(pdf_path), 99)["page"] == 2
+    print("page preview pdf ok")
+
+
 def main() -> int:
     test_keyword_search()
+    test_page_preview()
     tmp = tempfile.mkdtemp(prefix="ocr-by-mori-smoke-")
     env = dict(os.environ, OCR_BY_MORI_DATA_DIR=tmp)
     proc = subprocess.Popen(
