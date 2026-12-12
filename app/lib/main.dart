@@ -123,9 +123,9 @@ class L10n {
     'readerModelLine': 'مدل خواننده: {v}',
     'checkEngineUpdate': 'بررسی آپدیت موتور',
     'updateEngine': 'آپدیت موتور',
-    'supportSection': 'پشتیبانی و ساپورت',
+    'supportSection': 'پشتیبانی و برنامه‌نویس',
+    'developerLine': 'برنامه‌نویس: Mori',
     'sendEmail': 'ارسال ایمیل',
-    'copy': 'کپی',
     'appearanceSection': 'ظاهر',
     'light': 'روشن',
     'dark': 'تیره',
@@ -214,9 +214,9 @@ class L10n {
     'readerModelLine': 'Reader model: {v}',
     'checkEngineUpdate': 'Check for engine updates',
     'updateEngine': 'Update engine',
-    'supportSection': 'Support',
+    'supportSection': 'Support & developer',
+    'developerLine': 'Developer: Mori',
     'sendEmail': 'Send email',
-    'copy': 'Copy',
     'appearanceSection': 'Appearance',
     'light': 'Light',
     'dark': 'Dark',
@@ -2314,23 +2314,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                         if (mounted) setState(() {});
                       },
                     ),
-                    // ---- section 1: app version (GitHub releases) ----
-                    _section(tr('appVersionSection')),
-                    _line(
-                      tr('appVersionLine', {
-                        'v': fa(widget.ping['app_version']),
-                      }),
-                    ),
-                    if (_appUpdateText.isNotEmpty)
-                      _line(_appUpdateText, size: 13),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: FilledButton(
-                        onPressed: _checkingApp ? null : _checkAppUpdates,
-                        child: Text(tr('checkAppUpdate')),
-                      ),
-                    ),
-                    // ---- section 2: Ketab OCR engine core ----
+                    // ---- Ketab OCR engine core ----
                     _section(tr('engineSection')),
                     _line(tr('engineVersionLine', {'v': fa(engineVersion)})),
                     _line(
@@ -2368,7 +2352,41 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                         ],
                       ],
                     ),
-                    // ---- support ----
+                    // ---- appearance ----
+                    _section(tr('appearanceSection')),
+                    SegmentedButton<bool>(
+                      segments: [
+                        ButtonSegment(value: false, label: Text(tr('light'))),
+                        ButtonSegment(value: true, label: Text(tr('dark'))),
+                      ],
+                      selected: {_dark},
+                      onSelectionChanged: (s) async {
+                        setState(() => _dark = s.first);
+                        await widget.onTheme(s.first);
+                      },
+                    ),
+                    // ---- app version (GitHub releases) ----
+                    _section(tr('appVersionSection')),
+                    _line(
+                      tr('appVersionLine', {
+                        'v': fa(widget.ping['app_version']),
+                      }),
+                    ),
+                    if (_appUpdateText.isNotEmpty)
+                      _line(_appUpdateText, size: 13),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FilledButton(
+                        onPressed: _checkingApp ? null : _checkAppUpdates,
+                        child: Text(tr('checkAppUpdate')),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _line(
+                      tr('repoLine', {'repo': widget.ping['repo']}),
+                      size: 12,
+                    ),
+                    // ---- support & developer ----
                     _section(tr('supportSection')),
                     Row(
                       children: [
@@ -2389,34 +2407,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                           }),
                           child: Text(tr('sendEmail')),
                         ),
-                        TextButton(
-                          onPressed: () => Clipboard.setData(
-                            ClipboardData(
-                              text: '${widget.ping['support_email']}',
-                            ),
-                          ),
-                          child: Text(tr('copy')),
-                        ),
                       ],
                     ),
-                    // ---- appearance ----
-                    _section(tr('appearanceSection')),
-                    SegmentedButton<bool>(
-                      segments: [
-                        ButtonSegment(value: false, label: Text(tr('light'))),
-                        ButtonSegment(value: true, label: Text(tr('dark'))),
-                      ],
-                      selected: {_dark},
-                      onSelectionChanged: (s) async {
-                        setState(() => _dark = s.first);
-                        await widget.onTheme(s.first);
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    _line(
-                      tr('repoLine', {'repo': widget.ping['repo']}),
-                      size: 12,
-                    ),
+                    _line(tr('developerLine')),
                     const SizedBox(height: 4),
                   ],
                 ),
