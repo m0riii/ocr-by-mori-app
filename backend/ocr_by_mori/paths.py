@@ -67,8 +67,13 @@ def _save_json(path: Path, data: dict) -> None:
 # 10 days (no toggle); only its timestamp is stored.
 DEFAULT_SETTINGS = {
     "theme": "light",  # "light" | "dark"
+    "language": "fa",  # "fa" | "en"
     "last_update_check": "",  # ISO timestamp of the last 10-day check
     "github_token": "",
+    # Session restore: reopen where Mori left off.
+    "last_query": "",
+    "last_selected_path": "",
+    "last_selected_page": 1,
 }
 
 
