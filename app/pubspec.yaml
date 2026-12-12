@@ -1,7 +1,7 @@
 name: ocr_by_mori
 description: "OCR by Mori — Persian OCR desktop app (Flutter UI, Python Ketab OCR backend)."
 publish_to: 'none'
-version: 0.6.0+6
+version: 0.7.0+7
 
 environment:
   sdk: ^3.8.0
