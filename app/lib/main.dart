@@ -63,7 +63,7 @@ class L10n {
     'lightTheme': 'تم روشن',
     'darkTheme': 'تم تیره',
     'settings': 'تنظیمات',
-    'searchHint': 'جستجو در همهٔ فایل‌ها…',
+    'searchHint': 'جستجو… (چند کلمه با فاصله، مثل: سند دومان)',
     'history': 'تاریخچه',
     'clearAll': 'پاک کردن همه',
     'noFolder': 'پوشه‌ای اضافه نشده',
@@ -73,6 +73,8 @@ class L10n {
     'pause': 'توقف',
     'indexingPaused': 'متوقف شد — {done} از {total} فایل نمایه شد',
     'indexingProgress': 'در حال نمایه‌سازی… {done} از {total} فایل',
+    'indexingDetail': 'در حال نمایه‌سازی… {percent}٪ — صفحهٔ {page} از {pages}',
+    'indexingPercent': 'در حال نمایه‌سازی… {percent}٪',
     'nothingFound': 'چیزی پیدا نشد.',
     'openingFile': 'در حال باز کردن فایل…',
     'openFailed': 'فایل باز نشد: {e}',
@@ -91,14 +93,18 @@ class L10n {
     'deleteFromArchive': 'حذف از آرشیو',
     'textCopied': 'متن کپی شد ✓',
     'delete': 'حذف',
+    'removeFolder': 'حذف پوشه',
+    'removeFolderConfirm':
+        'از حذف پوشهٔ «{name}» مطمئن هستید؟ فایل‌های نمایه‌شدهٔ آن از جستجو حذف می‌شوند.',
     'deleteConfirm': '«{title}» از آرشیو حذف شود؟',
     'noTextYet': 'هنوز متنی برای این فایل استخراج نشده است.',
     'text': 'متن',
     'page': 'صفحهٔ {n}',
     'openFile': 'باز کردن فایل',
+    'openPage': 'باز کردن',
     'downloadingEnginePct': 'در حال دانلود موتور… {n}٪',
     'downloadingUpdatePct': 'در حال دانلود به‌روزرسانی… {n}٪',
-    'tokenSaved': 'توکن ذخیره شد ✓',
+    'appUpdateUnavailable': 'به‌روزرسانی برنامه فعلاً در دسترس نیست',
     'checking': 'در حال بررسی…',
     'update': 'به‌روزرسانی',
     'appUpdateOffer': 'نسخهٔ {v} برنامه منتشر شده است.\nدانلود و نصب شود؟',
@@ -121,14 +127,10 @@ class L10n {
     'appearanceSection': 'ظاهر',
     'light': 'روشن',
     'dark': 'تیره',
-    'autoUpdate': 'به‌روزرسانی خودکار (روزانه ساعت ۰۹:۰۰، بی‌صدا)',
-    'tokenSection': 'توکن GitHub (برای به‌روزرسانی)',
-    'tokenHint': 'ghp_… یا github_pat_… (فقط خواندن)',
-    'saveToken': 'ذخیرهٔ توکن',
-    'tokenHelp':
-        'مخزن خصوصی است؛ بدون توکن، بررسی نسخهٔ برنامه ممکن نیست.\n'
-        'توکن را از github.com ← Settings ← Developer settings ←\n'
-        'Personal access tokens بسازید (فقط خواندن، همین مخزن).',
+    'updateAvailableApp':
+        'نسخهٔ جدید برنامه {v} منتشر شده است — از تنظیمات به‌روزرسانی کنید',
+    'updateAvailableEngine':
+        'موتور جدید Ketab OCR نسخهٔ {v} منتشر شده است — از تنظیمات آپدیت کنید',
     'repoLine': 'مخزن: github.com/{repo}',
     'languageSection': 'زبان / Language',
   };
@@ -150,7 +152,7 @@ class L10n {
     'lightTheme': 'Light theme',
     'darkTheme': 'Dark theme',
     'settings': 'Settings',
-    'searchHint': 'Search all files…',
+    'searchHint': 'Search… (multiple words, e.g. invoice bank)',
     'history': 'History',
     'clearAll': 'Clear all',
     'noFolder': 'No folder added',
@@ -160,6 +162,8 @@ class L10n {
     'pause': 'Pause',
     'indexingPaused': 'Paused — {done} of {total} files indexed',
     'indexingProgress': 'Indexing… {done} of {total} files',
+    'indexingDetail': 'Indexing… {percent}% — page {page} of {pages}',
+    'indexingPercent': 'Indexing… {percent}%',
     'nothingFound': 'Nothing found.',
     'openingFile': 'Opening file…',
     'openFailed': 'Could not open the file: {e}',
@@ -178,14 +182,18 @@ class L10n {
     'deleteFromArchive': 'Delete from archive',
     'textCopied': 'Text copied ✓',
     'delete': 'Delete',
+    'removeFolder': 'Remove folder',
+    'removeFolderConfirm':
+        'Are you sure you want to remove the folder "{name}"? Its indexed files will be removed from search.',
     'deleteConfirm': 'Delete “{title}” from the archive?',
     'noTextYet': 'No text has been extracted for this file yet.',
     'text': 'Text',
     'page': 'Page {n}',
     'openFile': 'Open file',
+    'openPage': 'Open',
     'downloadingEnginePct': 'Downloading engine… {n}%',
     'downloadingUpdatePct': 'Downloading update… {n}%',
-    'tokenSaved': 'Token saved ✓',
+    'appUpdateUnavailable': 'App update is not available right now',
     'checking': 'Checking…',
     'update': 'Update',
     'appUpdateOffer':
@@ -209,14 +217,10 @@ class L10n {
     'appearanceSection': 'Appearance',
     'light': 'Light',
     'dark': 'Dark',
-    'autoUpdate': 'Automatic updates (daily at 09:00, silent)',
-    'tokenSection': 'GitHub token (for updates)',
-    'tokenHint': 'ghp_… or github_pat_… (read-only)',
-    'saveToken': 'Save token',
-    'tokenHelp':
-        'The repository is private; without a token, checking the app version is not possible.\n'
-        'Create the token at github.com → Settings → Developer settings →\n'
-        'Personal access tokens (read-only, this repository only).',
+    'updateAvailableApp':
+        'A new app version {v} is available — update from Settings',
+    'updateAvailableEngine':
+        'A new Ketab OCR engine {v} is available — update from Settings',
     'repoLine': 'Repository: github.com/{repo}',
     'languageSection': 'زبان / Language',
   };
@@ -318,7 +322,6 @@ class _OcrAppState extends State<OcrApp> {
   double? _convertProgress;
   bool _converting = false;
   Timer? _searchDebounce;
-  Timer? _dailyTimer;
   StreamSubscription<BackendEvent>? _eventSub;
 
   Tokens get t => Tokens(_dark);
@@ -334,7 +337,6 @@ class _OcrAppState extends State<OcrApp> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
-    _dailyTimer?.cancel();
     _eventSub?.cancel();
     _searchController.dispose();
     super.dispose();
@@ -356,32 +358,17 @@ class _OcrAppState extends State<OcrApp> {
       if (note is String && note.isNotEmpty) {
         setState(() => _statusText = note);
       }
-      // Silent auto-update: once at startup (backend rate-limits to
-      // once a day), then daily at 09:00 local.
+      // Automatic update check every 10 days (backend decides from
+      // the stored last-check timestamp; silent unless an update
+      // is available). No UI toggle.
       unawaited(
         _backend
-            .call('auto_update_tick')
+            .call('update_check_tick')
             .catchError((_) => <String, dynamic>{}),
       );
-      _scheduleDailyTick();
     } catch (e) {
       if (mounted) setState(() => _fatalError = '$e');
     }
-  }
-
-  void _scheduleDailyTick() {
-    _dailyTimer?.cancel();
-    final now = DateTime.now();
-    var target = DateTime(now.year, now.month, now.day, 9);
-    if (!target.isAfter(now)) target = target.add(const Duration(days: 1));
-    _dailyTimer = Timer(target.difference(now), () {
-      unawaited(
-        _backend
-            .call('auto_update_tick')
-            .catchError((_) => <String, dynamic>{}),
-      );
-      _scheduleDailyTick();
-    });
   }
 
   void _onEvent(BackendEvent e) {
@@ -404,9 +391,13 @@ class _OcrAppState extends State<OcrApp> {
             'total': fa(total),
           });
         });
-      case 'auto_update_ready':
-        // Silent update installed; the updater script relaunches us.
-        exit(0);
+      case 'update_available':
+        // Subtle notice only; installing stays a manual Settings action.
+        setState(
+          () => _statusText = e.data['app_newer'] == true
+              ? tr('updateAvailableApp', {'v': fa(e.data['app_latest'])})
+              : tr('updateAvailableEngine', {'v': fa(e.data['engine_latest'])}),
+        );
       case 'backend_dead':
         if (_ready) {
           setState(() => _statusText = tr('backendClosed'));
@@ -523,7 +514,16 @@ class _OcrAppState extends State<OcrApp> {
   }
 
   Future<void> _removeFolder(String folder) async {
-    // No confirm dialog (looked dead on Windows); remove immediately.
+    final name =
+        folder.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).lastOrNull ??
+        folder;
+    if (!await _confirm(
+      tr('removeFolder'),
+      tr('removeFolderConfirm', {'name': name}),
+    )) {
+      return;
+    }
+    if (!mounted) return;
     setState(() => _folders = _folders.where((f) => f != folder).toList());
     final Map<String, dynamic> r;
     try {
@@ -1010,57 +1010,16 @@ class _OcrAppState extends State<OcrApp> {
     );
   }
 
-  /// Gradient folder chip with folder icon + name + × (v0.5 bug fix:
-  /// flat blue with no icon looked wrong; this matches the sample).
+  /// Gradient folder chip with folder icon + name + ×, with the same
+  /// lively hover as the blue buttons (Mori: chip felt dead).
   Widget _folderChip(String folder) {
     final name =
         folder.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).lastOrNull ??
         folder;
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: Tokens.blueGradient,
-        ),
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withValues(alpha: 0.35),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.folder_outlined, size: 19, color: Colors.white),
-          const SizedBox(width: 8),
-          Tooltip(
-            message: folder,
-            child: Text(
-              name,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-          InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: () => _removeFolder(folder),
-            child: const Padding(
-              padding: EdgeInsets.all(4),
-              child: Icon(Icons.close, size: 18, color: Colors.white),
-            ),
-          ),
-        ],
-      ),
+    return _FolderChip(
+      name: name,
+      path: folder,
+      onRemove: () => _removeFolder(folder),
     );
   }
 
@@ -1072,6 +1031,31 @@ class _OcrAppState extends State<OcrApp> {
     final done = (_indexStatus['done'] as num?)?.toInt() ?? 0;
     final total = (_indexStatus['total'] as num?)?.toInt() ?? 0;
     final paused = _indexStatus['paused'] == true;
+    final percent =
+        (_indexStatus['percent'] as num?)?.toInt() ??
+        (total > 0 ? (done * 100 / total).round() : 0);
+    final page = (_indexStatus['page'] as num?)?.toInt() ?? 0;
+    final pages = (_indexStatus['pages'] as num?)?.toInt() ?? 0;
+    final stage = '${_indexStatus['stage'] ?? ''}';
+    final currentFile = '${_indexStatus['current_file'] ?? ''}';
+    final String label;
+    if (paused) {
+      label = tr('indexingPaused', {'done': fa(done), 'total': fa(total)});
+    } else if (pages > 0) {
+      label = tr('indexingDetail', {
+        'percent': fa(percent),
+        'page': fa(page),
+        'pages': fa(pages),
+      });
+    } else {
+      label = tr('indexingPercent', {'percent': fa(percent)});
+    }
+    final detail = [
+      if (stage.isNotEmpty) _stageText(stage),
+      if (currentFile.isNotEmpty) currentFile,
+      if (total > 1)
+        tr('indexingProgress', {'done': fa(done), 'total': fa(total)}),
+    ].join(' — ');
     return Row(
       children: [
         _blueButton(
@@ -1084,22 +1068,16 @@ class _OcrAppState extends State<OcrApp> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                paused
-                    ? tr('indexingPaused', {
-                        'done': fa(done),
-                        'total': fa(total),
-                      })
-                    : tr('indexingProgress', {
-                        'done': fa(done),
-                        'total': fa(total),
-                      }),
+                detail.isEmpty ? label : '$label — $detail',
                 style: TextStyle(fontSize: 14, color: t.textBody),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
               const SizedBox(height: 6),
               ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: LinearProgressIndicator(
-                  value: total > 0 ? done / total : null,
+                  value: percent / 100,
                   minHeight: 6,
                   backgroundColor: t.fieldBg,
                   color: t.accent,
@@ -1110,6 +1088,18 @@ class _OcrAppState extends State<OcrApp> {
         ),
       ],
     );
+  }
+
+  /// Backend stage strings are Persian; translate the known ones in
+  /// English mode, pass anything else through.
+  String _stageText(String stage) {
+    if (!L10n.en) return stage;
+    return switch (stage) {
+      'در حال آماده‌سازی موتور…' => 'Preparing the engine…',
+      'در حال خواندن صفحات…' => 'Reading pages…',
+      'متن آمادهٔ فایل خوانده شد' => 'Embedded text read',
+      _ => stage,
+    };
   }
 
   Widget _statusBar() {
@@ -1431,10 +1421,12 @@ class _OcrAppState extends State<OcrApp> {
         pages: pages,
         initialPage: page,
         query: query,
-        onOpenFile: () => unawaited(
+        // Opens the page currently visible in the viewer, not the
+        // page the viewer was first opened at.
+        onOpenFile: (visiblePage) => unawaited(
           _backend.call('open_pdf_at_page', {
             'path': file['path'],
-            'page': page,
+            'page': visiblePage,
           }),
         ),
       ),
@@ -1638,7 +1630,7 @@ class _TextViewerDialog extends StatefulWidget {
   final List<Map<String, dynamic>> pages;
   final int initialPage;
   final String query;
-  final VoidCallback onOpenFile;
+  final ValueChanged<int> onOpenFile;
   const _TextViewerDialog({
     required this.tokens,
     required this.title,
@@ -1653,10 +1645,15 @@ class _TextViewerDialog extends StatefulWidget {
 
 class _TextViewerDialogState extends State<_TextViewerDialog> {
   final _pageKeys = <int, GlobalKey>{};
+  final _listKey = GlobalKey();
+  final _scrollController = ScrollController();
+  late int _currentPage;
 
   @override
   void initState() {
     super.initState();
+    _currentPage = widget.initialPage;
+    _scrollController.addListener(_trackVisiblePage);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final key = _pageKeys[widget.initialPage];
       final ctx = key?.currentContext;
@@ -1670,9 +1667,43 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     });
   }
 
+  @override
+  void dispose() {
+    _scrollController.removeListener(_trackVisiblePage);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// Current page = last page whose top has scrolled to (or past)
+  /// near the top of the list viewport.
+  void _trackVisiblePage() {
+    final listCtx = _listKey.currentContext;
+    if (listCtx == null) return;
+    final listBox = listCtx.findRenderObject() as RenderBox?;
+    if (listBox == null || !listBox.hasSize) return;
+    final viewportTop = listBox.localToGlobal(Offset.zero).dy;
+    int? best;
+    double bestDy = double.negativeInfinity;
+    for (final entry in _pageKeys.entries) {
+      final ctx = entry.value.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      final dy = box.localToGlobal(Offset.zero).dy - viewportTop;
+      if (dy <= 80 && dy > bestDy) {
+        bestDy = dy;
+        best = entry.key;
+      }
+    }
+    if (best != null && best != _currentPage) {
+      _currentPage = best;
+    }
+  }
+
   List<String> get _terms {
     final out = <String>{};
-    for (final w in widget.query.split(RegExp(r'\s+'))) {
+    for (final raw in widget.query.split(RegExp(r'\s+'))) {
+      final w = raw.replaceAll(RegExp(r'^#+'), '').replaceAll('"', '');
       if (w.trim().isEmpty) continue;
       final norm = w.replaceAll('ي', 'ی').replaceAll('ك', 'ک');
       out.addAll([
@@ -1731,44 +1762,87 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
         content: SizedBox(
           width: 680,
           height: 520,
+          // Explicit Scrollbar so Mori can see the text length and
+          // drag the thumb to the bottom. scrollbars:false only
+          // suppresses the automatic desktop scrollbar (which would
+          // duplicate this one); the explicit Scrollbar still shows.
           child: ScrollConfiguration(
             behavior: ScrollConfiguration.of(
               context,
             ).copyWith(scrollbars: false),
-            child: ListView.builder(
-              itemCount: widget.pages.length,
-              itemBuilder: (ctx, i) {
-                final p = widget.pages[i];
-                final page = (p['page'] as num).toInt();
-                final key = _pageKeys.putIfAbsent(page, () => GlobalKey());
-                return Column(
-                  key: key,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: 10),
-                    Divider(color: t.cardBorder, thickness: 1),
-                    Text(
-                      tr('page', {'n': fa(page)}),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: t.accent,
+            child: Scrollbar(
+              controller: _scrollController,
+              thumbVisibility: true,
+              trackVisibility: true,
+              interactive: true,
+              thickness: 10,
+              radius: const Radius.circular(5),
+              child: ListView.builder(
+                key: _listKey,
+                controller: _scrollController,
+                // Gutter so text never sits under the thumb.
+                padding: const EdgeInsetsDirectional.only(end: 18),
+                itemCount: widget.pages.length,
+                itemBuilder: (ctx, i) {
+                  final p = widget.pages[i];
+                  final page = (p['page'] as num).toInt();
+                  final key = _pageKeys.putIfAbsent(page, () => GlobalKey());
+                  return Column(
+                    key: key,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 10),
+                      Divider(color: t.cardBorder, thickness: 1),
+                      Row(
+                        children: [
+                          Text(
+                            tr('page', {'n': fa(page)}),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: t.accent,
+                            ),
+                          ),
+                          const Spacer(),
+                          // Per-page open: PDF at exactly this page.
+                          TextButton.icon(
+                            onPressed: () => widget.onOpenFile(page),
+                            icon: const Icon(Icons.open_in_new, size: 15),
+                            label: Text(
+                              tr('openPage'),
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    SelectableText.rich(
-                      _highlight('${p['text']}'),
-                      textAlign: L10n.en ? TextAlign.left : TextAlign.right,
-                      textDirection: L10n.dir,
-                    ),
-                  ],
-                );
-              },
+                      const SizedBox(height: 6),
+                      SelectableText.rich(
+                        _highlight('${p['text']}'),
+                        textAlign: L10n.en ? TextAlign.left : TextAlign.right,
+                        textDirection: L10n.dir,
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
         actions: [
-          TextButton(onPressed: widget.onOpenFile, child: Text(tr('openFile'))),
+          TextButton(
+            onPressed: () {
+              _trackVisiblePage();
+              widget.onOpenFile(_currentPage);
+            },
+            child: Text(tr('openFile')),
+          ),
           TextButton(
             onPressed: () async {
               final text = widget.pages.map((p) => '${p['text']}').join('\n\n');
@@ -1788,7 +1862,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
 
 /// Settings: two separate update sections — app version (GitHub
 /// releases) and Ketab OCR engine core («موتور کتاب») — plus support,
-/// appearance, auto-update and the read-only GitHub token field.
+/// appearance.
 class _SettingsDialog extends StatefulWidget {
   final Tokens tokens;
   final BackendClient backend;
@@ -1819,8 +1893,6 @@ class _SettingsDialog extends StatefulWidget {
 class _SettingsDialogState extends State<_SettingsDialog> {
   late bool _dark;
   late String _lang;
-  late bool _autoUpdate;
-  late final TextEditingController _tokenController;
   String _appUpdateText = '';
   String _engineUpdateText = '';
   Map<String, dynamic> _engineInfo = {};
@@ -1830,17 +1902,15 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   double? _engineProgress;
   StreamSubscription<BackendEvent>? _sub;
 
-  Tokens get t => widget.tokens;
+  // Derive from local _dark so switching theme recolours the dialog
+  // live instead of keeping the tokens captured when it opened.
+  Tokens get t => Tokens(_dark);
 
   @override
   void initState() {
     super.initState();
     _dark = widget.dark;
     _lang = L10n.lang;
-    _autoUpdate = widget.settings['auto_update'] != false;
-    _tokenController = TextEditingController(
-      text: '${widget.settings['github_token'] ?? ''}',
-    );
     _sub = widget.backend.events.listen((e) {
       if (!mounted) return;
       if (e.name == 'engine_update_progress') {
@@ -1868,7 +1938,6 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   @override
   void dispose() {
     _sub?.cancel();
-    _tokenController.dispose();
     super.dispose();
   }
 
@@ -1877,14 +1946,6 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       final info = await widget.backend.call('engine_info');
       if (mounted) setState(() => _engineInfo = info);
     } catch (_) {}
-  }
-
-  Future<void> _saveToken() async {
-    final s = await widget.backend.call('set_settings', {
-      'patch': {'github_token': _tokenController.text.trim()},
-    });
-    widget.onSettingsChanged(s);
-    if (mounted) setState(() => _appUpdateText = tr('tokenSaved'));
   }
 
   Future<void> _checkAppUpdates() async {
@@ -1896,7 +1957,11 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       final r = await widget.backend.call('check_updates', {'manual': true});
       if (!mounted) return;
       setState(() {
-        _appUpdateText = '${r['app_text'] ?? ''}';
+        // Private repo: no token UI any more, so show a neutral
+        // message instead of token instructions.
+        _appUpdateText = r['app_check_error'] == 'private_or_not_found'
+            ? tr('appUpdateUnavailable')
+            : '${r['app_text'] ?? ''}';
         if (_engineUpdateText.isEmpty) {
           _engineUpdateText = '${r['engine_text'] ?? ''}';
         }
@@ -1995,15 +2060,25 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     }
   }
 
-  Widget _section(String title) => Padding(
-    padding: const EdgeInsets.only(top: 18, bottom: 6),
-    child: Text(
-      title,
-      style: TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.w700,
-        color: t.textPrimary,
-      ),
+  Widget _section(String title, {bool first = false}) => Padding(
+    padding: EdgeInsets.only(top: first ? 2 : 18, bottom: 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!first) ...[
+          Divider(height: 1, color: t.fieldBorder),
+          const SizedBox(height: 14),
+        ],
+        Text(
+          title,
+          textAlign: TextAlign.start,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: t.textPrimary,
+          ),
+        ),
+      ],
     ),
   );
 
@@ -2011,6 +2086,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     padding: const EdgeInsets.only(bottom: 4),
     child: Text(
       text,
+      textAlign: TextAlign.start,
       style: TextStyle(fontSize: size, color: t.textBody, height: 1.8),
     ),
   );
@@ -2033,149 +2109,146 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             color: t.textPrimary,
           ),
         ),
+        // Close stays pinned in actions, outside the scroll area.
+        actionsAlignment: MainAxisAlignment.start,
         content: SizedBox(
           width: 460,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // ---- language: فارسی / English ----
-                _section(tr('languageSection')),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'fa', label: Text('فارسی')),
-                    ButtonSegment(value: 'en', label: Text('English')),
-                  ],
-                  selected: {_lang},
-                  onSelectionChanged: (s) async {
-                    setState(() => _lang = s.first);
-                    L10n.lang = s.first;
-                    await widget.onLanguage(s.first);
-                    if (mounted) setState(() {});
-                  },
-                ),
-                // ---- section 1: app version (GitHub releases) ----
-                _section(tr('appVersionSection')),
-                _line(
-                  tr('appVersionLine', {'v': fa(widget.ping['app_version'])}),
-                ),
-                if (_appUpdateText.isNotEmpty) _line(_appUpdateText, size: 13),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: FilledButton(
-                    onPressed: _checkingApp ? null : _checkAppUpdates,
-                    child: Text(tr('checkAppUpdate')),
-                  ),
-                ),
-                // ---- section 2: Ketab OCR engine core ----
-                _section(tr('engineSection')),
-                _line(tr('engineVersionLine', {'v': fa(engineVersion)})),
-                _line(tr('readerModelLine', {'v': fa(modelVersion)}), size: 13),
-                if (_engineUpdateText.isNotEmpty)
-                  _line(_engineUpdateText, size: 13),
-                if (_updatingEngine) ...[
-                  const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: _engineProgress,
-                      minHeight: 6,
-                      color: t.accent,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                Row(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+            ),
+            // No visible side scrollbar (Mori's preference): wheel
+            // scrolling only, nothing overlapping the text.
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(
+                context,
+              ).copyWith(scrollbars: false),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    FilledButton(
-                      onPressed: (_checkingEngine || _updatingEngine)
-                          ? null
-                          : _checkEngineUpdate,
-                      child: Text(tr('checkEngineUpdate')),
+                    // ---- language: فارسی / English ----
+                    _section(tr('languageSection'), first: true),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'fa', label: Text('فارسی')),
+                        ButtonSegment(value: 'en', label: Text('English')),
+                      ],
+                      selected: {_lang},
+                      onSelectionChanged: (s) async {
+                        setState(() => _lang = s.first);
+                        L10n.lang = s.first;
+                        await widget.onLanguage(s.first);
+                        if (mounted) setState(() {});
+                      },
                     ),
-                    if (engineUpdateAvailable) ...[
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _updatingEngine ? null : _updateEngine,
-                        child: Text(tr('updateEngine')),
-                      ),
-                    ],
-                  ],
-                ),
-                // ---- support ----
-                _section(tr('supportSection')),
-                Row(
-                  children: [
-                    Expanded(
-                      child: SelectableText(
-                        '${widget.ping['support_email']}',
-                        style: TextStyle(fontSize: 14, color: t.textBody),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => widget.backend.call('open_url', {
-                        'url': 'mailto:${widget.ping['support_email']}',
+                    // ---- section 1: app version (GitHub releases) ----
+                    _section(tr('appVersionSection')),
+                    _line(
+                      tr('appVersionLine', {
+                        'v': fa(widget.ping['app_version']),
                       }),
-                      child: Text(tr('sendEmail')),
                     ),
-                    TextButton(
-                      onPressed: () => Clipboard.setData(
-                        ClipboardData(text: '${widget.ping['support_email']}'),
+                    if (_appUpdateText.isNotEmpty)
+                      _line(_appUpdateText, size: 13),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FilledButton(
+                        onPressed: _checkingApp ? null : _checkAppUpdates,
+                        child: Text(tr('checkAppUpdate')),
                       ),
-                      child: Text(tr('copy')),
                     ),
+                    // ---- section 2: Ketab OCR engine core ----
+                    _section(tr('engineSection')),
+                    _line(tr('engineVersionLine', {'v': fa(engineVersion)})),
+                    _line(
+                      tr('readerModelLine', {'v': fa(modelVersion)}),
+                      size: 13,
+                    ),
+                    if (_engineUpdateText.isNotEmpty)
+                      _line(_engineUpdateText, size: 13),
+                    if (_updatingEngine) ...[
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: _engineProgress,
+                          minHeight: 6,
+                          color: t.accent,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Row(
+                      children: [
+                        FilledButton(
+                          onPressed: (_checkingEngine || _updatingEngine)
+                              ? null
+                              : _checkEngineUpdate,
+                          child: Text(tr('checkEngineUpdate')),
+                        ),
+                        if (engineUpdateAvailable) ...[
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: _updatingEngine ? null : _updateEngine,
+                            child: Text(tr('updateEngine')),
+                          ),
+                        ],
+                      ],
+                    ),
+                    // ---- support ----
+                    _section(tr('supportSection')),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: SelectableText(
+                              '${widget.ping['support_email']}',
+                              textAlign: TextAlign.start,
+                              style: TextStyle(fontSize: 14, color: t.textBody),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: () => widget.backend.call('open_url', {
+                            'url': 'mailto:${widget.ping['support_email']}',
+                          }),
+                          child: Text(tr('sendEmail')),
+                        ),
+                        TextButton(
+                          onPressed: () => Clipboard.setData(
+                            ClipboardData(
+                              text: '${widget.ping['support_email']}',
+                            ),
+                          ),
+                          child: Text(tr('copy')),
+                        ),
+                      ],
+                    ),
+                    // ---- appearance ----
+                    _section(tr('appearanceSection')),
+                    SegmentedButton<bool>(
+                      segments: [
+                        ButtonSegment(value: false, label: Text(tr('light'))),
+                        ButtonSegment(value: true, label: Text(tr('dark'))),
+                      ],
+                      selected: {_dark},
+                      onSelectionChanged: (s) async {
+                        setState(() => _dark = s.first);
+                        await widget.onTheme(s.first);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _line(
+                      tr('repoLine', {'repo': widget.ping['repo']}),
+                      size: 12,
+                    ),
+                    const SizedBox(height: 4),
                   ],
                 ),
-                // ---- appearance ----
-                _section(tr('appearanceSection')),
-                SegmentedButton<bool>(
-                  segments: [
-                    ButtonSegment(value: false, label: Text(tr('light'))),
-                    ButtonSegment(value: true, label: Text(tr('dark'))),
-                  ],
-                  selected: {_dark},
-                  onSelectionChanged: (s) async {
-                    setState(() => _dark = s.first);
-                    await widget.onTheme(s.first);
-                  },
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(tr('autoUpdate')),
-                  value: _autoUpdate,
-                  onChanged: (v) async {
-                    setState(() => _autoUpdate = v ?? true);
-                    final s = await widget.backend.call('set_settings', {
-                      'patch': {'auto_update': _autoUpdate},
-                    });
-                    widget.onSettingsChanged(s);
-                  },
-                ),
-                // ---- GitHub token (private repo release checks) ----
-                _section(tr('tokenSection')),
-                TextField(
-                  controller: _tokenController,
-                  obscureText: true,
-                  textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(
-                    hintText: tr('tokenHint'),
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: FilledButton(
-                    onPressed: _saveToken,
-                    child: Text(tr('saveToken')),
-                  ),
-                ),
-                _line(tr('tokenHelp'), size: 12),
-                const SizedBox(height: 8),
-                _line(tr('repoLine', {'repo': widget.ping['repo']}), size: 12),
-              ],
+              ),
             ),
           ),
         ),
@@ -2257,6 +2330,86 @@ class _BlueButtonState extends State<_BlueButton> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Folder chip: lifts, brightens and deepens its shadow on hover,
+/// exactly like _BlueButton.
+class _FolderChip extends StatefulWidget {
+  final String name;
+  final String path;
+  final VoidCallback onRemove;
+  const _FolderChip({
+    required this.name,
+    required this.path,
+    required this.onRemove,
+  });
+  @override
+  State<_FolderChip> createState() => _FolderChipState();
+}
+
+class _FolderChipState extends State<_FolderChip> {
+  bool _hover = false;
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        transform: Matrix4.translationValues(0, _hover ? -1.5 : 0, 0),
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: _hover
+                ? const [Color(0xFF3B82F6), Color(0xFF60A5FA)]
+                : Tokens.blueGradient,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(
+                0xFF2563EB,
+              ).withValues(alpha: _hover ? 0.55 : 0.35),
+              blurRadius: _hover ? 16 : 10,
+              offset: Offset(0, _hover ? 6 : 4),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.folder_outlined, size: 19, color: Colors.white),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: widget.path,
+              child: Text(
+                widget.name,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: widget.onRemove,
+              child: const Padding(
+                padding: EdgeInsets.all(4),
+                child: Icon(Icons.close, size: 18, color: Colors.white),
+              ),
+            ),
+          ],
         ),
       ),
     );
