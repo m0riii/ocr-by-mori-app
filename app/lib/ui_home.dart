@@ -86,6 +86,8 @@ class _OcrAppState extends State<OcrApp> {
       if (note is String && note.isNotEmpty) {
         setState(() => _statusText = note);
       }
+      // Staged app update («بعداً» last time): prompt again on launch.
+      unawaited(_promptStagedUpdateOnLaunch());
       // Automatic update check every 10 days (backend decides from
       // the stored last-check timestamp; silent unless an update
       // is available). No UI toggle.
@@ -97,6 +99,24 @@ class _OcrAppState extends State<OcrApp> {
     } catch (e) {
       if (mounted) setState(() => _fatalError = '$e');
     }
+  }
+
+  Future<void> _promptStagedUpdateOnLaunch() async {
+    try {
+      final r = await _backend.call('app_update_status');
+      if (!mounted || r['staged'] != true) return;
+      final version = '${r['version'] ?? ''}';
+      setState(() {
+        _appUpdateAvailable = true;
+        _appUpdateVersion = version;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null) {
+          unawaited(_promptStagedAppUpdate(ctx, _backend, version, _showError));
+        }
+      });
+    } catch (_) {}
   }
 
   void _onEvent(BackendEvent e) {

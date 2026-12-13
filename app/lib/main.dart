@@ -17,6 +17,7 @@ import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -110,9 +111,19 @@ class L10n {
     'page': 'صفحهٔ {n}',
     'openFile': 'باز کردن فایل',
     'openPage': 'باز کردن',
+    'exportPagePdf': 'خروجی PDF',
+    'pagePdfSaved': 'صفحه ذخیره شد ✓ {path}',
+    'pagePdfExportFailed': 'خروجی PDF ناموفق بود: {e}',
+    'zoomIn': 'بزرگ‌نمایی',
+    'zoomOut': 'کوچک‌نمایی',
+    'zoomReset': 'بازنشانی بزرگ‌نمایی',
+    'zoomHint':
+        'بزرگ‌نمایی: Ctrl + چرخ موس یا دوبار کلیک؛ برای جابه‌جایی بکشید',
+    'openLargePreview': 'نمایش بزرگ',
     'downloadingEnginePct': 'در حال دانلود موتور… {n}٪',
     'downloadingUpdatePct': 'در حال دانلود به‌روزرسانی… {n}٪',
-    'appUpdateUnavailable': 'به‌روزرسانی برنامه فعلاً در دسترس نیست',
+    'appUpdateUnavailable':
+        'به‌روزرسانی برنامه فعلاً در دسترس نیست (مخزن خصوصی است)',
     'checking': 'در حال بررسی…',
     'update': 'به‌روزرسانی',
     'appUpdateOffer': 'نسخهٔ {v} برنامه منتشر شده است.\nدانلود و نصب شود؟',
@@ -127,8 +138,21 @@ class L10n {
     'engineSection': 'موتور کتاب (Ketab OCR)',
     'engineVersionLine': 'موتور Ketab OCR نسخهٔ: {v}',
     'readerModelLine': 'مدل خواننده: {v}',
+    'engineModelsVersionLine': 'مدل‌های موتور: نسخهٔ {v}',
     'checkEngineUpdate': 'بررسی آپدیت موتور',
     'updateEngine': 'آپدیت موتور',
+    'restartTitle': 'آپدیت آماده است',
+    'restartBody':
+        'آپدیت آماده است، برای اعمال برنامه را دوباره راه‌اندازی کنید.',
+    'restartNow': 'راه‌اندازی مجدد',
+    'restartLater': 'بعداً',
+    'appUpdateReadyLine': 'نسخهٔ {v} دانلود شده و آمادهٔ نصب است.',
+    'installAppUpdate': 'دانلود و نصب به‌روزرسانی',
+    'appUpdateRestartBody':
+        'نسخهٔ {v} برنامه دانلود شد. برای نصب، برنامه بسته و دوباره باز می‌شود.',
+    'appUpdateInstallFailed': 'نصب به‌روزرسانی شروع نشد: {e}',
+    'enginePendingLine':
+        'موتور دانلودشده: نسخهٔ {v} (بعد از راه‌اندازی مجدد فعال می‌شود)',
     'supportSection': 'پشتیبانی و برنامه‌نویس',
     'developerLine': 'برنامه‌نویس: Mori',
     'sendEmail': 'ارسال ایمیل',
@@ -232,9 +256,18 @@ class L10n {
     'page': 'Page {n}',
     'openFile': 'Open file',
     'openPage': 'Open',
+    'exportPagePdf': 'Export PDF',
+    'pagePdfSaved': 'Page saved ✓ {path}',
+    'pagePdfExportFailed': 'PDF export failed: {e}',
+    'zoomIn': 'Zoom in',
+    'zoomOut': 'Zoom out',
+    'zoomReset': 'Reset zoom',
+    'zoomHint': 'Zoom: Ctrl + mouse wheel or double-click; drag to pan',
+    'openLargePreview': 'Open large preview',
     'downloadingEnginePct': 'Downloading engine… {n}%',
     'downloadingUpdatePct': 'Downloading update… {n}%',
-    'appUpdateUnavailable': 'App update is not available right now',
+    'appUpdateUnavailable':
+        'App update is not available right now (the repository is private)',
     'checking': 'Checking…',
     'update': 'Update',
     'appUpdateOffer':
@@ -250,8 +283,20 @@ class L10n {
     'engineSection': 'Ketab engine (Ketab OCR)',
     'engineVersionLine': 'Ketab OCR engine version: {v}',
     'readerModelLine': 'Reader model: {v}',
+    'engineModelsVersionLine': 'Engine models: version {v}',
     'checkEngineUpdate': 'Check for engine updates',
     'updateEngine': 'Update engine',
+    'restartTitle': 'Update ready',
+    'restartBody': 'The update is ready. Restart the app to apply it.',
+    'restartNow': 'Restart now',
+    'restartLater': 'Later',
+    'appUpdateReadyLine': 'Version {v} is downloaded and ready to install.',
+    'installAppUpdate': 'Download and install update',
+    'appUpdateRestartBody':
+        'Version {v} has been downloaded. The app will close and reopen to install it.',
+    'appUpdateInstallFailed': 'Could not start installing the update: {e}',
+    'enginePendingLine':
+        'Downloaded engine: version {v} (active after restart)',
     'supportSection': 'Support & developer',
     'developerLine': 'Developer: Mori',
     'sendEmail': 'Send email',
