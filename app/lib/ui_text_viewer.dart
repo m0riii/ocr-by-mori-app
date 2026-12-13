@@ -26,6 +26,21 @@ class _TextViewerDialog extends StatefulWidget {
 }
 
 class _TextViewerDialogState extends State<_TextViewerDialog> {
+  // 0 = original small dialog (680 wide, page small like before),
+  // 1 = fully expanded (980 wide) once a preview is zoomed up.
+  double _zoomT = 0;
+
+  void _onPreviewZoom(double scale) {
+    final t = ((scale - 1) / 2).clamp(0.0, 1.0);
+    if ((t - _zoomT).abs() < 0.01) return;
+    // May be called from a child's didUpdateWidget during build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && (t - _zoomT).abs() >= 0.01) {
+        setState(() => _zoomT = t);
+      }
+    });
+  }
+
   final _pageKeys = <int, GlobalKey>{};
   final _listKey = GlobalKey();
   final _scrollController = ScrollController();
@@ -98,26 +113,36 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     }
   }
 
+  // Memoized per page: a fresh Future on every build made
+  // FutureBuilder drop back to waiting, unmounting the preview and
+  // resetting its zoom state on any parent rebuild.
+  final _previewFutures = <int, Future<Uint8List?>>{};
+
   Future<Uint8List?> _previewFor(int page) {
-    final key = '${widget.filePath}#$page';
-    final cached = _previewCache[key];
-    if (cached != null) return Future.value(cached);
-    return _previewInFlight.putIfAbsent(key, () async {
-      try {
-        final r = await widget.backend
-            .call('page_preview', {'path': widget.filePath, 'page': page})
-            .timeout(const Duration(seconds: 20));
-        final b64 = r['image_base64'] as String?;
-        if (b64 == null || b64.isEmpty) return null;
-        final bytes = base64Decode(b64);
-        if (_previewCache.length > 60) _previewCache.clear();
-        _previewCache[key] = bytes;
-        return bytes;
-      } catch (_) {
-        return null; // best-effort; retry placeholder shown
-      } finally {
-        _previewInFlight.remove(key);
-      }
+    return _previewFutures.putIfAbsent(page, () async {
+      final key = '${widget.filePath}#$page';
+      final cached = _previewCache[key];
+      if (cached != null) return cached;
+      final bytes = await _previewInFlight.putIfAbsent(key, () async {
+        try {
+          final r = await widget.backend
+              .call('page_preview', {'path': widget.filePath, 'page': page})
+              .timeout(const Duration(seconds: 20));
+          final b64 = r['image_base64'] as String?;
+          if (b64 == null || b64.isEmpty) return null;
+          final bytes = base64Decode(b64);
+          if (_previewCache.length > 60) _previewCache.clear();
+          _previewCache[key] = bytes;
+          return bytes;
+        } catch (_) {
+          return null; // best-effort; retry placeholder shown
+        } finally {
+          _previewInFlight.remove(key);
+        }
+      });
+      // Failed: forget the future so the retry tap refetches.
+      if (bytes == null) _previewFutures.remove(page);
+      return bytes;
     });
   }
 
@@ -129,13 +154,14 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
         child: Stack(
           children: [
             SizedBox(
-              width: 920,
+              width: 980,
               child: _ZoomablePreview(
                 key: ValueKey('large-${widget.filePath}#$page'),
                 tokens: widget.tokens,
                 bytes: bytes,
                 page: page,
-                height: 640,
+                height: 720,
+                expandOnZoom: false,
               ),
             ),
             PositionedDirectional(
@@ -153,11 +179,13 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     );
   }
 
-  // Fixed preview height: placeholder and loaded image occupy the
-  // exact same space, so item heights never jump while scrolling.
-  // (v0.8 bug: 220px placeholder grew to ~500px on load, which kept
-  // changing maxScrollExtent mid-drag and pinned the scrollbar
-  // thumb at the bottom.)
+  // Fixed initial preview height: placeholder and loaded image
+  // occupy the exact same space, so item heights never jump while
+  // scrolling. (v0.8 bug: 220px placeholder grew to ~500px on load,
+  // which kept changing maxScrollExtent mid-drag and pinned the
+  // scrollbar thumb at the bottom.) Mori: page starts small like
+  // before (680 dialog, 430 preview, contain); zooming grows the
+  // dialog/preview out to 980 wide so the page reaches the edges.
   static const _previewHeight = 430.0;
 
   Widget _pagePreview(int page) {
@@ -165,7 +193,10 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     return FutureBuilder<Uint8List?>(
       future: _previewFor(page),
       builder: (ctx, snap) {
-        if (snap.connectionState != ConnectionState.done) {
+        // Show the image whenever we have it, even if a rebuild put
+        // the snapshot back to waiting — unmounting here would
+        // dispose the preview and reset its zoom.
+        if (!snap.hasData && snap.connectionState != ConnectionState.done) {
           return Container(
             height: _previewHeight,
             alignment: Alignment.center,
@@ -201,6 +232,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
             page: page,
             height: _previewHeight,
             onExpand: () => _showPreviewLarge(page, bytes),
+            onZoomChanged: _onPreviewZoom,
           ),
         );
       },
@@ -212,17 +244,96 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     super.initState();
     _currentPage = widget.initialPage;
     _scrollController.addListener(_trackVisiblePage);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final key = _pageKeys[widget.initialPage];
-      final ctx = key?.currentContext;
-      if (ctx != null) {
-        Scrollable.ensureVisible(
-          ctx,
-          alignment: 0.05,
-          duration: const Duration(milliseconds: 300),
-        );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _seekInitialPage(0));
+  }
+
+  /// ListView.builder only builds pages near the viewport, so a far
+  /// initial page (e.g. search hit on page 101) has no context and
+  /// ensureVisible silently does nothing. Seek iteratively: measure
+  /// built page heights, jump by the estimated distance to the
+  /// target, repeat until the target is built, then align it.
+  void _seekInitialPage(int attempt) {
+    if (!mounted || attempt > 40) return;
+    final targetCtx = _pageKeys[widget.initialPage]?.currentContext;
+    if (targetCtx != null) {
+      Scrollable.ensureVisible(
+        targetCtx,
+        alignment: 0.02,
+        duration: Duration.zero,
+      );
+      // One verification pass: if layout shifted, align again.
+      if (attempt < 40) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final ctx = _pageKeys[widget.initialPage]?.currentContext;
+          final listCtx = _listKey.currentContext;
+          if (ctx == null || listCtx == null) return;
+          final box = ctx.findRenderObject() as RenderBox?;
+          final listBox = listCtx.findRenderObject() as RenderBox?;
+          if (box == null || listBox == null) return;
+          final dy =
+              box.localToGlobal(Offset.zero).dy -
+              listBox.localToGlobal(Offset.zero).dy;
+          if (dy.abs() > 120) {
+            Scrollable.ensureVisible(
+              ctx,
+              alignment: 0.02,
+              duration: Duration.zero,
+            );
+          }
+        });
       }
-    });
+      return;
+    }
+    if (!_scrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _seekInitialPage(attempt + 1),
+      );
+      return;
+    }
+    final targetIdx = widget.pages.indexWhere(
+      (p) => (p['page'] as num).toInt() == widget.initialPage,
+    );
+    if (targetIdx <= 0) return;
+    // Built page indices + average built height.
+    var minBuilt = 1 << 30;
+    var maxBuilt = -1;
+    var heightSum = 0.0;
+    var heightCount = 0;
+    for (var i = 0; i < widget.pages.length; i++) {
+      final page = (widget.pages[i]['page'] as num).toInt();
+      final ctx = _pageKeys[page]?.currentContext;
+      if (ctx == null) continue;
+      if (i < minBuilt) minBuilt = i;
+      if (i > maxBuilt) maxBuilt = i;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        heightSum += box.size.height;
+        heightCount++;
+      }
+    }
+    if (maxBuilt < 0 || heightCount == 0) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _seekInitialPage(attempt + 1),
+      );
+      return;
+    }
+    final avg = heightSum / heightCount;
+    final pos = _scrollController.position;
+    double next;
+    if (targetIdx > maxBuilt) {
+      next = pos.pixels + (targetIdx - maxBuilt) * avg;
+    } else if (targetIdx < minBuilt) {
+      next = pos.pixels - (minBuilt - targetIdx) * avg;
+    } else {
+      // Inside built range but context missing (shouldn't happen):
+      // nudge and retry.
+      next = pos.pixels + avg;
+    }
+    _scrollController.jumpTo(next.clamp(0.0, pos.maxScrollExtent));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _seekInitialPage(attempt + 1),
+    );
   }
 
   @override
@@ -357,9 +468,17 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                 color: t.textPrimary,
               ),
             ),
-            content: SizedBox(
-              width: 680,
-              height: 520,
+            content: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              width: 680 + 300 * _zoomT,
+              // Tall enough that several lines of OCR text below the
+              // 430px preview stay readable without scrolling first
+              // (Mori); capped to the window on short screens.
+              height: ((MediaQuery.sizeOf(context).height * 0.84) - 120).clamp(
+                600.0,
+                760.0,
+              ),
               // Explicit Scrollbar so Mori can see the text length and
               // drag the thumb to the bottom. scrollbars:false only
               // suppresses the automatic desktop scrollbar (which would
@@ -459,12 +578,16 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                           ),
                           const SizedBox(height: 6),
                           _pagePreview(page),
-                          SelectableText.rich(
-                            _pageText('${p['text']}'),
-                            textAlign: L10n.en
-                                ? TextAlign.left
-                                : TextAlign.right,
-                            textDirection: L10n.dir,
+                          const SizedBox(height: 10),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 18),
+                            child: SelectableText.rich(
+                              _pageText('${p['text']}'),
+                              textAlign: L10n.en
+                                  ? TextAlign.left
+                                  : TextAlign.right,
+                              textDirection: L10n.dir,
+                            ),
                           ),
                         ],
                       );
@@ -507,12 +630,26 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
 /// still scrolls the page list), +/- buttons step, double-click
 /// toggles 1x/2.5x, drag pans while zoomed. Keyed per page by the
 /// caller, so zoom resets when the page changes.
+///
+/// Pan/zoom are hand-rolled on a plain Transform instead of
+/// InteractiveViewer: its scale-gesture arena against the page
+/// ListView, boundary clamping and end-of-drag inertia could snap
+/// the image back to its initial position mid-drag (Mori's bug).
+/// Here a pan recognizer (only while zoomed) moves the transform
+/// directly, clamped to the box, with no inertia.
 class _ZoomablePreview extends StatefulWidget {
   final Tokens tokens;
   final Uint8List bytes;
   final int page;
   final double height;
   final VoidCallback? onExpand;
+
+  /// Reports zoom scale so the dialog can expand with it.
+  final ValueChanged<double>? onZoomChanged;
+
+  /// Grow preview height 430 -> 500 as zoom rises (inline only;
+  /// the large preview is already full size).
+  final bool expandOnZoom;
   const _ZoomablePreview({
     super.key,
     required this.tokens,
@@ -520,17 +657,25 @@ class _ZoomablePreview extends StatefulWidget {
     required this.page,
     required this.height,
     this.onExpand,
+    this.onZoomChanged,
+    this.expandOnZoom = true,
   });
   @override
   State<_ZoomablePreview> createState() => _ZoomablePreviewState();
 }
 
-class _ZoomablePreviewState extends State<_ZoomablePreview> {
+class _ZoomablePreviewState extends State<_ZoomablePreview>
+    with AutomaticKeepAliveClientMixin {
   static const _minScale = 1.0;
   static const _maxScale = 5.0;
   final _controller = TransformationController();
   double _scale = 1.0;
   Offset _doubleTapPos = Offset.zero;
+
+  // Keep a zoomed preview alive when the page list scrolls it out
+  // of the cache extent, so scrolling back doesn't reset the zoom.
+  @override
+  bool get wantKeepAlive => _zoomed;
 
   @override
   void initState() {
@@ -552,15 +697,47 @@ class _ZoomablePreviewState extends State<_ZoomablePreview> {
   }
 
   void _onTransform() {
+    // Rebuild on every transform change: the plain Transform below
+    // reads the controller in build (no InteractiveViewer listening
+    // for us), and pan moves translation without changing scale.
     final s = _controller.value.getMaxScaleOnAxis();
-    if ((s - _scale).abs() > 0.001 && mounted) {
-      setState(() => _scale = s);
-    }
+    final wasZoomed = _zoomed;
+    _scale = s;
+    widget.onZoomChanged?.call(s);
+    if (wasZoomed != _zoomed) updateKeepAlive();
+    if (mounted) setState(() {});
   }
 
   bool get _zoomed => _scale > 1.01;
 
   void _reset() => _controller.value = Matrix4.identity();
+
+  /// Clamp translation so the visible scene never leaves the box:
+  /// at scale s the translation must stay in [size - s*size, 0] per
+  /// axis. Applied on zoom too, so the first pan never snaps.
+  Matrix4 _clamped(Matrix4 m) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return m;
+    final s = m.getMaxScaleOnAxis();
+    final t = m.getTranslation();
+    final size = box.size;
+    final dx = t.x.clamp(size.width - s * size.width, 0.0);
+    final dy = t.y.clamp(size.height - s * size.height, 0.0);
+    if (dx == t.x && dy == t.y) return m;
+    return m.clone()
+      ..storage[12] = dx
+      ..storage[13] = dy;
+  }
+
+  /// Drag pan while zoomed: move the transform by the pointer
+  /// delta, clamped. No inertia, so release leaves it in place.
+  void _onPanUpdate(DragUpdateDetails details) {
+    final m = _controller.value.clone();
+    final t = m.getTranslation();
+    m.storage[12] = t.x + details.delta.dx;
+    m.storage[13] = t.y + details.delta.dy;
+    _controller.value = _clamped(m);
+  }
 
   /// Zoom by [factor] keeping [focal] (local coords) under cursor.
   void _zoomAt(Offset focal, double factor) {
@@ -574,7 +751,7 @@ class _ZoomablePreviewState extends State<_ZoomablePreview> {
       ..translateByDouble(focal.dx, focal.dy, 0, 1)
       ..scaleByDouble(ratio, ratio, 1, 1)
       ..translateByDouble(-focal.dx, -focal.dy, 0, 1);
-    _controller.value = m * _controller.value;
+    _controller.value = _clamped(m * _controller.value);
   }
 
   void _zoomStep(double factor) {
@@ -616,11 +793,16 @@ class _ZoomablePreviewState extends State<_ZoomablePreview> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // AutomaticKeepAliveClientMixin
     final t = widget.tokens;
+    final zoomT = ((_scale - 1) / 2).clamp(0.0, 1.0);
+    final boxHeight = widget.height + (widget.expandOnZoom ? 70 * zoomT : 0);
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
-      child: Container(
-        height: widget.height,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        height: boxHeight,
         width: double.infinity,
         decoration: BoxDecoration(
           border: Border.all(color: t.cardBorder),
@@ -644,22 +826,26 @@ class _ZoomablePreviewState extends State<_ZoomablePreview> {
                         _zoomAt(_doubleTapPos, 2.5);
                       }
                     },
-                    child: InteractiveViewer(
-                      transformationController: _controller,
-                      minScale: _minScale,
-                      maxScale: _maxScale,
-                      // Pan only while zoomed, so drags at 1x still
-                      // scroll/select as before. Scale gestures off:
-                      // Ctrl+wheel, buttons and double-click zoom.
-                      panEnabled: _zoomed,
-                      scaleEnabled: false,
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: widget.height,
-                        child: Image.memory(
-                          widget.bytes,
-                          fit: BoxFit.contain,
-                          cacheWidth: 1400,
+                    // Pan only while zoomed, so drags at 1x still
+                    // scroll the page list as before. The pan
+                    // recognizer is innermost, so it wins the arena
+                    // against the list's vertical-drag recognizer.
+                    onPanUpdate: _zoomed ? _onPanUpdate : null,
+                    child: ClipRect(
+                      child: Transform(
+                        transform: _controller.value,
+                        alignment: Alignment.topLeft,
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: boxHeight,
+                          child: Image.memory(
+                            widget.bytes,
+                            // Contain: page starts small/whole like
+                            // before; zoom scales it to the edges.
+                            fit: BoxFit.contain,
+                            alignment: Alignment.center,
+                            cacheWidth: 1400,
+                          ),
                         ),
                       ),
                     ),
