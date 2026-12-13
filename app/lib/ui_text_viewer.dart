@@ -35,7 +35,68 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   // forever on reopen, leaving an endless spinner.
   static final _previewCache = <String, Uint8List>{};
   static final _previewInFlight = <String, Future<Uint8List?>>{};
+  // Own messenger so the export snackbar renders above the dialog
+  // barrier instead of dimmed on the home scaffold behind it.
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  final _exportingPages = <int>{};
   late int _currentPage;
+
+  bool get _isPdf => widget.filePath.toLowerCase().endsWith('.pdf');
+
+  void _showSnack(String message, {bool error = false}) {
+    _messengerKey.currentState?.showSnackBar(
+      SnackBar(
+        content: Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: error ? 8 : 6),
+        backgroundColor: error ? Colors.red.shade800 : null,
+      ),
+    );
+  }
+
+  /// Export this page alone as a PDF: save dialog picks the path,
+  /// backend extracts the page and writes it there.
+  Future<void> _exportPagePdf(int page) async {
+    if (_exportingPages.contains(page)) return;
+    final base = widget.filePath.split(RegExp(r'[\\/]')).last;
+    final stem = base.toLowerCase().endsWith('.pdf')
+        ? base.substring(0, base.length - 4)
+        : base;
+    // Windows forbids these in file names; the save dialog throws
+    // on them, so strip before offering the default name.
+    final safeStem = stem.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
+    final outPath = await FilePicker.platform.saveFile(
+      dialogTitle: tr('exportPagePdf'),
+      fileName: '$safeStem-page-$page.pdf',
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+      lockParentWindow: true,
+    );
+    if (outPath == null || !mounted) return; // user cancelled
+    setState(() => _exportingPages.add(page));
+    try {
+      final r = await widget.backend.call('export_page_pdf', {
+        'path': widget.filePath,
+        'page': page,
+        'out_path': outPath,
+      });
+      if (!mounted) return;
+      if (r['exported'] == true) {
+        _showSnack(tr('pagePdfSaved', {'path': '${r['path']}'}));
+      } else {
+        _showSnack(
+          tr('pagePdfExportFailed', {'e': '${r['error'] ?? ''}'}),
+          error: true,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnack(tr('pagePdfExportFailed', {'e': e}), error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _exportingPages.remove(page));
+    }
+  }
 
   Future<Uint8List?> _previewFor(int page) {
     final key = '${widget.filePath}#$page';
@@ -67,9 +128,15 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
         insetPadding: const EdgeInsets.all(24),
         child: Stack(
           children: [
-            InteractiveViewer(
-              maxScale: 5,
-              child: Image.memory(bytes, fit: BoxFit.contain),
+            SizedBox(
+              width: 920,
+              child: _ZoomablePreview(
+                key: ValueKey('large-${widget.filePath}#$page'),
+                tokens: widget.tokens,
+                bytes: bytes,
+                page: page,
+                height: 640,
+              ),
             ),
             PositionedDirectional(
               top: 4,
@@ -126,24 +193,14 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
         }
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: GestureDetector(
-            onTap: () => _showPreviewLarge(page, bytes),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                height: _previewHeight,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  border: Border.all(color: t.cardBorder),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Image.memory(
-                  bytes,
-                  fit: BoxFit.contain,
-                  cacheWidth: 760,
-                ),
-              ),
-            ),
+          child: _ZoomablePreview(
+            // Keyed per page: zoom resets when the page changes.
+            key: ValueKey('${widget.filePath}#$page'),
+            tokens: t,
+            bytes: bytes,
+            page: page,
+            height: _previewHeight,
+            onExpand: () => _showPreviewLarge(page, bytes),
           ),
         );
       },
@@ -283,118 +340,392 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
-    return Directionality(
-      textDirection: L10n.dir,
-      child: AlertDialog(
-        title: Text(
-          widget.title,
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-            color: t.textPrimary,
+    // Transparent scaffold + own messenger: export snackbars show
+    // above the dialog instead of behind its barrier.
+    return ScaffoldMessenger(
+      key: _messengerKey,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Directionality(
+          textDirection: L10n.dir,
+          child: AlertDialog(
+            title: Text(
+              widget.title,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: t.textPrimary,
+              ),
+            ),
+            content: SizedBox(
+              width: 680,
+              height: 520,
+              // Explicit Scrollbar so Mori can see the text length and
+              // drag the thumb to the bottom. scrollbars:false only
+              // suppresses the automatic desktop scrollbar (which would
+              // duplicate this one); the explicit Scrollbar still shows.
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(
+                  context,
+                ).copyWith(scrollbars: false),
+                child: Scrollbar(
+                  controller: _scrollController,
+                  thumbVisibility: true,
+                  trackVisibility: true,
+                  interactive: true,
+                  thickness: 10,
+                  radius: const Radius.circular(5),
+                  child: ListView.builder(
+                    key: _listKey,
+                    controller: _scrollController,
+                    // Keep several pages built above/below so scrollbar
+                    // drags (especially back up from the bottom) don't
+                    // fight extent re-estimation of unbuilt items.
+                    scrollCacheExtent: const ScrollCacheExtent.pixels(4000),
+                    // Gutter so text never sits under the thumb.
+                    padding: const EdgeInsetsDirectional.only(end: 18),
+                    itemCount: widget.pages.length,
+                    itemBuilder: (ctx, i) {
+                      final p = widget.pages[i];
+                      final page = (p['page'] as num).toInt();
+                      final key = _pageKeys.putIfAbsent(
+                        page,
+                        () => GlobalKey(),
+                      );
+                      return Column(
+                        key: key,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: 10),
+                          Divider(color: t.cardBorder, thickness: 1),
+                          Row(
+                            children: [
+                              Text(
+                                tr('page', {'n': fa(page)}),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: t.accent,
+                                ),
+                              ),
+                              const Spacer(),
+                              // Per-page export: this page alone as PDF.
+                              if (_isPdf)
+                                TextButton.icon(
+                                  onPressed: _exportingPages.contains(page)
+                                      ? null
+                                      : () => _exportPagePdf(page),
+                                  icon: _exportingPages.contains(page)
+                                      ? const SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.picture_as_pdf_outlined,
+                                          size: 15,
+                                        ),
+                                  label: Text(
+                                    tr('exportPagePdf'),
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                ),
+                              // Per-page open: PDF at exactly this page.
+                              TextButton.icon(
+                                onPressed: () => widget.onOpenFile(page),
+                                icon: const Icon(Icons.open_in_new, size: 15),
+                                label: Text(
+                                  tr('openPage'),
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          _pagePreview(page),
+                          SelectableText.rich(
+                            _pageText('${p['text']}'),
+                            textAlign: L10n.en
+                                ? TextAlign.left
+                                : TextAlign.right,
+                            textDirection: L10n.dir,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  _trackVisiblePage();
+                  widget.onOpenFile(_currentPage);
+                },
+                child: Text(tr('openFile')),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final text = widget.pages
+                      .map((p) => '${p['text']}')
+                      .join('\n\n');
+                  await Clipboard.setData(ClipboardData(text: text));
+                },
+                child: Text(tr('copyText')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('close')),
+              ),
+            ],
           ),
         ),
-        content: SizedBox(
-          width: 680,
-          height: 520,
-          // Explicit Scrollbar so Mori can see the text length and
-          // drag the thumb to the bottom. scrollbars:false only
-          // suppresses the automatic desktop scrollbar (which would
-          // duplicate this one); the explicit Scrollbar still shows.
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(
-              context,
-            ).copyWith(scrollbars: false),
-            child: Scrollbar(
-              controller: _scrollController,
-              thumbVisibility: true,
-              trackVisibility: true,
-              interactive: true,
-              thickness: 10,
-              radius: const Radius.circular(5),
-              child: ListView.builder(
-                key: _listKey,
-                controller: _scrollController,
-                // Keep several pages built above/below so scrollbar
-                // drags (especially back up from the bottom) don't
-                // fight extent re-estimation of unbuilt items.
-                scrollCacheExtent: const ScrollCacheExtent.pixels(4000),
-                // Gutter so text never sits under the thumb.
-                padding: const EdgeInsetsDirectional.only(end: 18),
-                itemCount: widget.pages.length,
-                itemBuilder: (ctx, i) {
-                  final p = widget.pages[i];
-                  final page = (p['page'] as num).toInt();
-                  final key = _pageKeys.putIfAbsent(page, () => GlobalKey());
-                  return Column(
-                    key: key,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+      ),
+    );
+  }
+}
+
+/// Zoomable page preview, fixed height (scrollbar fix: item height
+/// never changes). Ctrl+mouse-wheel zooms at the cursor (plain wheel
+/// still scrolls the page list), +/- buttons step, double-click
+/// toggles 1x/2.5x, drag pans while zoomed. Keyed per page by the
+/// caller, so zoom resets when the page changes.
+class _ZoomablePreview extends StatefulWidget {
+  final Tokens tokens;
+  final Uint8List bytes;
+  final int page;
+  final double height;
+  final VoidCallback? onExpand;
+  const _ZoomablePreview({
+    super.key,
+    required this.tokens,
+    required this.bytes,
+    required this.page,
+    required this.height,
+    this.onExpand,
+  });
+  @override
+  State<_ZoomablePreview> createState() => _ZoomablePreviewState();
+}
+
+class _ZoomablePreviewState extends State<_ZoomablePreview> {
+  static const _minScale = 1.0;
+  static const _maxScale = 5.0;
+  final _controller = TransformationController();
+  double _scale = 1.0;
+  Offset _doubleTapPos = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTransform);
+  }
+
+  @override
+  void didUpdateWidget(_ZoomablePreview old) {
+    super.didUpdateWidget(old);
+    if (old.page != widget.page) _reset();
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onTransform);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onTransform() {
+    final s = _controller.value.getMaxScaleOnAxis();
+    if ((s - _scale).abs() > 0.001 && mounted) {
+      setState(() => _scale = s);
+    }
+  }
+
+  bool get _zoomed => _scale > 1.01;
+
+  void _reset() => _controller.value = Matrix4.identity();
+
+  /// Zoom by [factor] keeping [focal] (local coords) under cursor.
+  void _zoomAt(Offset focal, double factor) {
+    final target = (_scale * factor).clamp(_minScale, _maxScale);
+    if (target <= _minScale + 0.001) {
+      _reset();
+      return;
+    }
+    final ratio = target / _scale;
+    final m = Matrix4.identity()
+      ..translateByDouble(focal.dx, focal.dy, 0, 1)
+      ..scaleByDouble(ratio, ratio, 1, 1)
+      ..translateByDouble(-focal.dx, -focal.dy, 0, 1);
+    _controller.value = m * _controller.value;
+  }
+
+  void _zoomStep(double factor) {
+    final box = context.findRenderObject() as RenderBox?;
+    final size = box?.size ?? Size(600, widget.height);
+    _zoomAt(Offset(size.width / 2, size.height / 2), factor);
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    if (!HardwareKeyboard.instance.isControlPressed) return;
+    // Claim the scroll signal so the page list does not also
+    // scroll; plain wheel (no Ctrl) never reaches here and keeps
+    // scrolling the list as before.
+    GestureBinding.instance.pointerSignalResolver.register(event, (e) {
+      final dy = (e as PointerScrollEvent).scrollDelta.dy;
+      if (dy == 0) return;
+      _zoomAt(e.localPosition, dy < 0 ? 1.15 : 1 / 1.15);
+    });
+  }
+
+  Widget _controlButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onPressed,
+  }) {
+    final t = widget.tokens;
+    return IconButton(
+      icon: Icon(icon, size: 17),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.all(5),
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      color: t.iconColor,
+      disabledColor: t.textMuted.withValues(alpha: 0.4),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        height: widget.height,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          border: Border.all(color: t.cardBorder),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Listener(
+                onPointerSignal: _onPointerSignal,
+                child: MouseRegion(
+                  cursor: _zoomed
+                      ? SystemMouseCursors.grab
+                      : SystemMouseCursors.zoomIn,
+                  child: GestureDetector(
+                    onDoubleTapDown: (d) => _doubleTapPos = d.localPosition,
+                    onDoubleTap: () {
+                      if (_zoomed) {
+                        _reset();
+                      } else {
+                        _zoomAt(_doubleTapPos, 2.5);
+                      }
+                    },
+                    child: InteractiveViewer(
+                      transformationController: _controller,
+                      minScale: _minScale,
+                      maxScale: _maxScale,
+                      // Pan only while zoomed, so drags at 1x still
+                      // scroll/select as before. Scale gestures off:
+                      // Ctrl+wheel, buttons and double-click zoom.
+                      panEnabled: _zoomed,
+                      scaleEnabled: false,
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: widget.height,
+                        child: Image.memory(
+                          widget.bytes,
+                          fit: BoxFit.contain,
+                          cacheWidth: 1400,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            PositionedDirectional(
+              end: 8,
+              bottom: 8,
+              child: Material(
+                color: t.cardBg.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: t.cardBorder),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(height: 10),
-                      Divider(color: t.cardBorder, thickness: 1),
-                      Row(
-                        children: [
-                          Text(
-                            tr('page', {'n': fa(page)}),
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: t.accent,
+                      _controlButton(
+                        icon: Icons.remove,
+                        tooltip: tr('zoomOut'),
+                        onPressed: _zoomed ? () => _zoomStep(1 / 1.3) : null,
+                      ),
+                      Tooltip(
+                        message: tr('zoomHint'),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: _zoomed ? _reset : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 2,
+                              vertical: 6,
                             ),
-                          ),
-                          const Spacer(),
-                          // Per-page open: PDF at exactly this page.
-                          TextButton.icon(
-                            onPressed: () => widget.onOpenFile(page),
-                            icon: const Icon(Icons.open_in_new, size: 15),
-                            label: Text(
-                              tr('openPage'),
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
+                            child: Text(
+                              '${fa((_scale * 100).round())}${L10n.en ? '%' : '٪'}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: t.textPrimary,
                               ),
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                      const SizedBox(height: 6),
-                      _pagePreview(page),
-                      SelectableText.rich(
-                        _pageText('${p['text']}'),
-                        textAlign: L10n.en ? TextAlign.left : TextAlign.right,
-                        textDirection: L10n.dir,
+                      _controlButton(
+                        icon: Icons.add,
+                        tooltip: tr('zoomIn'),
+                        onPressed: _scale < _maxScale - 0.01
+                            ? () => _zoomStep(1.3)
+                            : null,
                       ),
+                      if (widget.onExpand != null)
+                        _controlButton(
+                          icon: Icons.fullscreen,
+                          tooltip: tr('openLargePreview'),
+                          onPressed: widget.onExpand,
+                        ),
                     ],
-                  );
-                },
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              _trackVisiblePage();
-              widget.onOpenFile(_currentPage);
-            },
-            child: Text(tr('openFile')),
-          ),
-          TextButton(
-            onPressed: () async {
-              final text = widget.pages.map((p) => '${p['text']}').join('\n\n');
-              await Clipboard.setData(ClipboardData(text: text));
-            },
-            child: Text(tr('copyText')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(tr('close')),
-          ),
-        ],
       ),
     );
   }

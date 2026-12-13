@@ -2,6 +2,47 @@ part of 'main.dart';
 
 // Settings dialog — split from main.dart for v0.8.1.
 
+/// Telegram-style prompt for a staged app update: «راه‌اندازی مجدد»
+/// launches the backend updater script and exits the app (the script
+/// waits for exit, swaps folders, relaunches); «بعداً» keeps the
+/// staged update on disk so the next launch prompts again.
+/// Returns true when the user chose Later.
+Future<bool> _promptStagedAppUpdate(
+  BuildContext context,
+  BackendClient backend,
+  String version,
+  void Function(String) showError,
+) async {
+  final restart = await showDialog<bool>(
+    context: context,
+    builder: (context) => Directionality(
+      textDirection: L10n.dir,
+      child: AlertDialog(
+        title: Text(tr('restartTitle')),
+        content: Text(tr('appUpdateRestartBody', {'v': fa(version)})),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('restartLater')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('restartNow')),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (restart != true) return true;
+  try {
+    await backend.call('app_update_install', {'app_pid': pid});
+  } catch (e) {
+    showError(tr('appUpdateInstallFailed', {'e': e}));
+    return true;
+  }
+  exit(0);
+}
+
 class _SettingsDialog extends StatefulWidget {
   final Tokens tokens;
   final BackendClient backend;
@@ -52,6 +93,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   String _engineUpdateText = '';
   Map<String, dynamic> _engineInfo = {};
   bool _checkingApp = false;
+  bool _downloadingApp = false;
+  double? _appProgress;
+  String? _stagedAppVersion;
+  Map<String, dynamic>? _appAsset;
   bool _checkingEngine = false;
   bool _updatingEngine = false;
   // NEW-badge flags, seeded from the app state (10-day check) and
@@ -87,17 +132,20 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             'n': fa(total > 0 ? (done / total * 100).round() : 0),
           });
         });
-      } else if (e.name == 'update_progress') {
+      } else if (e.name == 'app_update_progress' ||
+          e.name == 'update_progress') {
         final done = (e.data['done'] as num?)?.toInt() ?? 0;
         final total = (e.data['total'] as num?)?.toInt() ?? 0;
-        setState(
-          () => _appUpdateText = tr('downloadingUpdatePct', {
+        setState(() {
+          _appProgress = total > 0 ? done / total : null;
+          _appUpdateText = tr('downloadingUpdatePct', {
             'n': fa(total > 0 ? (done / total * 100).round() : 0),
-          }),
-        );
+          });
+        });
       }
     });
     unawaited(_loadEngineInfo());
+    unawaited(_loadStagedAppUpdate());
   }
 
   @override
@@ -163,6 +211,13 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           _engineUpdateAvailable = true;
           _engineUpdateVersion = '${r['engine_latest'] ?? ''}';
           _engineInfo = {..._engineInfo, 'update_available': true};
+        } else if (r['engine_models_up_to_date'] == true) {
+          // Models already updated in-app: clear badge/button even
+          // though the bundled engine code is still older.
+          _engineUpdateAvailable = false;
+          _engineUpdateVersion = null;
+          _engineInfo = {..._engineInfo, 'update_available': false};
+          _engineUpdateText = '${r['engine_text'] ?? ''}';
         }
       });
       _reportUpdateState();
@@ -176,34 +231,45 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     }
   }
 
+  Future<void> _loadStagedAppUpdate() async {
+    try {
+      final r = await widget.backend.call('app_update_status');
+      if (!mounted || r['staged'] != true) return;
+      setState(() {
+        _stagedAppVersion = '${r['version'] ?? ''}';
+        _appUpdateAvailable = true;
+        _appUpdateVersion = _stagedAppVersion;
+        _appUpdateText = tr('appUpdateReadyLine', {'v': fa(_stagedAppVersion)});
+      });
+      _reportUpdateState();
+    } catch (_) {}
+  }
+
   Future<void> _offerAppUpdate(Map<String, dynamic> r) async {
+    final staged = (r['staged_update'] as Map?)?.cast<String, dynamic>();
+    if (staged != null && staged['staged'] == true) {
+      if (!mounted) return;
+      setState(() {
+        _stagedAppVersion = '${staged['version'] ?? r['app_latest'] ?? ''}';
+        _appUpdateText = tr('appUpdateReadyLine', {'v': fa(_stagedAppVersion)});
+      });
+      await _promptStagedAppUpdate(
+        context,
+        widget.backend,
+        _stagedAppVersion!,
+        widget.showError,
+      );
+      return;
+    }
     final asset = (r['asset'] as Map?)?.cast<String, dynamic>();
     if (asset != null && asset['url'] != null) {
+      if (mounted) setState(() => _appAsset = asset);
       final ok = await widget.confirm(
         tr('update'),
         tr('appUpdateOffer', {'v': r['app_latest']}),
       );
       if (!ok || !mounted) return;
-      try {
-        final dl = await widget.backend.call('download_update', {
-          'url': asset['url'],
-          'name': asset['name'],
-        });
-        final inst = await widget.backend.call('install_update', {
-          'path': dl['path'],
-        });
-        if (!mounted) return;
-        // Installed: clear the NEW badge before restarting.
-        setState(() {
-          _appUpdateAvailable = false;
-          _appUpdateVersion = null;
-        });
-        _reportUpdateState();
-        await widget.confirm(tr('update'), '${inst['message']}');
-        exit(0);
-      } catch (e) {
-        if (mounted) widget.showError(tr('updateDownloadFailed', {'e': e}));
-      }
+      await _downloadAppUpdate(asset, '${r['app_latest'] ?? ''}');
       return;
     }
     final ok = await widget.confirm(
@@ -216,6 +282,85 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             r['app_release_url'] ??
             'https://github.com/${widget.ping['repo']}/releases/latest',
       });
+    }
+  }
+
+  Future<void> _downloadAppUpdate(
+    Map<String, dynamic> asset,
+    String version,
+  ) async {
+    setState(() {
+      _downloadingApp = true;
+      _appProgress = 0;
+      _appUpdateText = tr('downloadingUpdatePct', {'n': fa(0)});
+    });
+    try {
+      final r = await widget.backend.call('app_update_download', {
+        'url': asset['url'],
+        'version': version,
+        'name': asset['name'],
+        'size': asset['size'],
+        'digest': asset['digest'],
+      });
+      if (!mounted) return;
+      setState(() {
+        _stagedAppVersion = '${r['version'] ?? version}';
+        _appUpdateAvailable = true;
+        _appUpdateVersion = _stagedAppVersion;
+        _appUpdateText = tr('appUpdateReadyLine', {'v': fa(_stagedAppVersion)});
+      });
+      _reportUpdateState();
+      await _promptStagedAppUpdate(
+        context,
+        widget.backend,
+        _stagedAppVersion!,
+        widget.showError,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _appUpdateText = tr('updateDownloadFailed', {'e': e}));
+        widget.showError(tr('updateDownloadFailed', {'e': e}));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloadingApp = false;
+          _appProgress = null;
+        });
+      }
+    }
+  }
+
+  /// Telegram-style restart prompt after an update is ready.
+  Future<void> _promptRestart() async {
+    if (!mounted) return;
+    final restart = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: L10n.dir,
+        child: AlertDialog(
+          title: Text(tr('restartTitle')),
+          content: Text(tr('restartBody')),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('restartLater')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('restartNow')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (restart == true) {
+      await Process.start(
+        Platform.resolvedExecutable,
+        const <String>[],
+        mode: ProcessStartMode.detached,
+      );
+      exit(0);
     }
   }
 
@@ -267,6 +412,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       });
       _reportUpdateState();
       await _loadEngineInfo();
+      if (r['restart_required'] == true) {
+        await _promptRestart();
+      }
     } catch (e) {
       if (mounted)
         setState(() => _engineUpdateText = tr('engineUpdateError', {'e': e}));
@@ -325,6 +473,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         _engineInfo['engine_version'] ?? widget.ping['engine_version'];
     final modelVersion =
         _engineInfo['model_version'] ?? widget.ping['model_version'];
+    final engineModelsVersion = '${_engineInfo['engine_models_version'] ?? ''}';
+    final installedEngineVersion =
+        '${_engineInfo['installed_engine_version'] ?? ''}';
     final engineUpdateAvailable =
         _engineUpdateAvailable || _engineInfo['update_available'] == true;
     return Directionality(
@@ -382,6 +533,23 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       tr('readerModelLine', {'v': fa(modelVersion)}),
                       size: 13,
                     ),
+                    if (installedEngineVersion.isNotEmpty &&
+                        installedEngineVersion != '$engineVersion')
+                      _line(
+                        tr('enginePendingLine', {
+                          'v': fa(installedEngineVersion),
+                        }),
+                        size: 13,
+                      ),
+                    if (engineModelsVersion.isNotEmpty &&
+                        engineModelsVersion != '$engineVersion' &&
+                        engineModelsVersion != installedEngineVersion)
+                      _line(
+                        tr('engineModelsVersionLine', {
+                          'v': fa(engineModelsVersion),
+                        }),
+                        size: 13,
+                      ),
                     if (_engineUpdateText.isNotEmpty)
                       _line(_engineUpdateText, size: 13),
                     if (_updatingEngine) ...[
@@ -438,12 +606,51 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                     ),
                     if (_appUpdateText.isNotEmpty)
                       _line(_appUpdateText, size: 13),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: FilledButton(
-                        onPressed: _checkingApp ? null : _checkAppUpdates,
-                        child: Text(tr('checkAppUpdate')),
+                    if (_downloadingApp) ...[
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: _appProgress,
+                          minHeight: 6,
+                          color: t.accent,
+                        ),
                       ),
+                      const SizedBox(height: 8),
+                    ],
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton(
+                          onPressed: (_checkingApp || _downloadingApp)
+                              ? null
+                              : _checkAppUpdates,
+                          child: Text(tr('checkAppUpdate')),
+                        ),
+                        if (_stagedAppVersion != null)
+                          FilledButton(
+                            onPressed: _downloadingApp
+                                ? null
+                                : () => _promptStagedAppUpdate(
+                                    context,
+                                    widget.backend,
+                                    _stagedAppVersion!,
+                                    widget.showError,
+                                  ),
+                            child: Text(tr('restartNow')),
+                          )
+                        else if (_appUpdateAvailable && _appAsset != null)
+                          FilledButton(
+                            onPressed: _downloadingApp
+                                ? null
+                                : () => _downloadAppUpdate(
+                                    _appAsset!,
+                                    _appUpdateVersion ?? '',
+                                  ),
+                            child: Text(tr('installAppUpdate')),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 8),
                     _line(
