@@ -2,5 +2,5 @@
 # ketab-ocr is the OCR engine; bump it (and ENGINE_VERSION in
 # ocr_by_mori/__init__.py) together.
 # No customtkinter/tkinterdnd2 any more: the UI is Flutter.
-ketab-ocr==1.7.0
+ketab-ocr==1.8.1
 watchdog==4.0.0

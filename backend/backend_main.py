@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ocr_by_mori import APP_VERSION, ENGINE_VERSION, MODEL_VERSION, REPO, SUPPORT_EMAIL
 from ocr_by_mori import archive as archive_store
-from ocr_by_mori import engine, engine_update, localsend, updater
+from ocr_by_mori import app_update, engine, engine_update, localsend, updater
 from ocr_by_mori.indexer import Indexer
 from ocr_by_mori.paths import load_settings, save_settings
 from ocr_by_mori.search_index import SearchIndex, sha1_of
@@ -135,7 +135,7 @@ def open_pdf_at_page(path: str, page: int) -> None:
 
 
 # ------------------------------------------------------------ page preview
-PREVIEW_WIDTH = 760
+PREVIEW_WIDTH = 1400  # wide enough to zoom into the preview
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 
@@ -147,7 +147,7 @@ def _jpeg_base64(image) -> str:
 
 def render_page_preview(path: str, page: int) -> dict:
     """JPEG preview of one PDF page (or the image file itself),
-    ~760px wide, base64. Errors come back as {"error": ...} so the
+    ~1400px wide (zoomable preview), base64. Errors come back as {"error": ...} so the
     UI can silently hide the preview instead of failing."""
     try:
         src = Path(path)
@@ -198,11 +198,20 @@ def render_page_preview(path: str, page: int) -> dict:
 
 
 # ----------------------------------------------------------------- core
+def _models_up_to_date_text(result: dict) -> str:
+    if result.get("engine_restart_required"):
+        return "موتور جدید دانلود شده است؛ برای اعمال، برنامه را دوباره راه‌اندازی کنید."
+    return "موتور به‌روز است ✓"
+
+
 class Backend:
     def __init__(self, out) -> None:
         self.out = out
         self._write_lock = threading.Lock()
         self._index_lock = threading.Lock()
+        # Downloaded engine code (full in-app update) wins over the
+        # bundled ketab-ocr; rollback inside on import failure.
+        engine_update.activate_downloaded_engine()
         self.settings = load_settings()
         localsend.set_alias(self.settings.get("localsend_alias"))
         self.index = SearchIndex()
@@ -287,8 +296,8 @@ class Backend:
     def cmd_ping(self, _p: dict) -> dict:
         return {
             "app_version": APP_VERSION,
-            "engine_version": ENGINE_VERSION,
-            "model_version": MODEL_VERSION,
+            "engine_version": engine_update.active_engine_version(),
+            "model_version": engine.installed_model_version(),
             "support_email": SUPPORT_EMAIL,
             "repo": REPO,
             "engine_note": self._engine_note(),
@@ -302,7 +311,7 @@ class Backend:
         if not isinstance(note, dict) or not note.get("to"):
             return None
         try:
-            current = updater.bundled_engine_version()
+            current = engine_update.active_engine_version()
         except Exception:
             current = None
         if current != note["to"]:
@@ -334,6 +343,7 @@ class Backend:
             "last_selected_path",
             "last_selected_page",
             "localsend_alias",
+            "engine_models_version",
         ):
             if key in patch:
                 if key == "github_token" and not patch[key]:
@@ -458,6 +468,55 @@ class Backend:
 
     # Rendering must not block the stdin loop / other commands.
     cmd_page_preview._async = True  # type: ignore[attr-defined]
+
+    def cmd_export_page_pdf(self, p: dict) -> dict:
+        """Save one PDF page as its own PDF at a user-chosen path.
+
+        The UI picks out_path with a save dialog; extraction reuses
+        localsend.extract_pdf_page (pypdfium2 under PDFIUM_LOCK).
+        """
+        src = Path(p.get("path") or "")
+        page = int(p.get("page") or 1)
+        out = Path(p.get("out_path") or "")
+        try:
+            if not src.is_file():
+                raise localsend.LocalSendError("not_found", "فایل پیدا نشد.")
+            if src.suffix.lower() != ".pdf":
+                raise localsend.LocalSendError(
+                    "not_pdf", "خروجی PDF فقط برای فایل PDF ممکن است."
+                )
+            if not str(out):
+                raise localsend.LocalSendError(
+                    "no_out_path", "مسیر ذخیره انتخاب نشده است."
+                )
+            if out.suffix.lower() != ".pdf":
+                out = out.with_name(out.name + ".pdf")
+            if out.resolve() == src.resolve():
+                raise localsend.LocalSendError(
+                    "same_path", "نمی‌شود روی خود فایل اصلی ذخیره کرد."
+                )
+            extracted = localsend.extract_pdf_page(src, page)
+            try:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                # Write beside the target, then replace, so a failed
+                # copy never leaves a half-written PDF behind.
+                tmp_out = out.with_name(out.name + ".tmp")
+                shutil.copyfile(extracted, tmp_out)
+                tmp_out.replace(out)
+            finally:
+                shutil.rmtree(extracted.parent, ignore_errors=True)
+            return {
+                "exported": True,
+                "path": str(out),
+                "page": page,
+                "size": out.stat().st_size,
+            }
+        except localsend.LocalSendError as exc:
+            return {"exported": False, "error_code": exc.code, "error": exc.message}
+        except Exception as exc:  # disk full, permission, bad PDF, ...
+            return {"exported": False, "error_code": "export_failed", "error": str(exc)}
+
+    cmd_export_page_pdf._async = True  # type: ignore[attr-defined]
 
     def cmd_delete_book(self, p: dict) -> dict:
         if p.get("file_id"):
@@ -593,14 +652,38 @@ class Backend:
         result = updater.check_updates(
             github_token=self.settings.get("github_token") or None
         )
+        # Full in-app engine update: compare PyPI latest against the
+        # newest code we have (running or downloaded awaiting
+        # restart) — never against the bundled code alone, which
+        # re-lit the NEW badge forever after an update.
+        info = engine_update.engine_info()
+        result["engine_active_version"] = info["active_engine_version"]
+        result["engine_restart_required"] = bool(info["restart_required"])
+        if result.get("engine_latest"):
+            result["engine_newer"] = updater.is_newer(
+                result["engine_latest"], info["effective_engine_version"]
+            )
+        result["engine_models_up_to_date"] = bool(
+            result.get("engine_latest") and not result.get("engine_newer")
+        )
         result["app_text"], result["engine_text"] = self._update_texts(result)
         # Never leak asset internals the UI does not need beyond name/url.
         asset = updater.asset_for_current_platform(result.get("app_assets") or [])
         result["asset"] = (
-            {"name": asset.get("name"), "url": asset.get("browser_download_url")}
+            {
+                "name": asset.get("name"),
+                "url": asset.get("browser_download_url"),
+                "size": asset.get("size"),
+                # GitHub asset digest, e.g. "sha256:<hex>" when present.
+                "digest": asset.get("digest"),
+                "version": result.get("app_latest"),
+            }
             if asset
             else None
         )
+        # A staged update (downloaded earlier, «بعداً» chosen) is
+        # offered again instead of downloading it twice.
+        result["staged_update"] = app_update.staged_status()
         result.pop("app_assets", None)
         if manual:
             self.settings.pop("engine_update", None)
@@ -648,25 +731,25 @@ class Backend:
             engine_text = (
                 f"موتور جدید Ketab OCR نسخهٔ {fa(result['engine_latest'])} منتشر شده است."
                 if result.get("engine_newer")
-                else "موتور به‌روز است ✓"
+                else _models_up_to_date_text(result)
             )
             return app_text, engine_text
         if result.get("app_newer"):
             app_text = f"نسخهٔ جدید برنامه {fa(result['app_latest'])} منتشر شده است."
             engine_text = (
                 f"موتور جدید Ketab OCR نسخهٔ {fa(result['engine_latest'])} "
-                "منتشر شده — همراه نسخهٔ جدید برنامه می‌آید."
+                "منتشر شده است — از تنظیمات آپدیت کنید."
                 if result.get("engine_newer")
-                else "موتور به‌روز است ✓"
+                else _models_up_to_date_text(result)
             )
             return app_text, engine_text
         if result.get("engine_newer"):
             return (
                 "برنامه به‌روز است ✓",
                 f"موتور جدید Ketab OCR نسخهٔ {fa(result['engine_latest'])} "
-                "منتشر شده — نسخهٔ جدید برنامه به‌زودی می‌آید.",
+                "منتشر شده است — از تنظیمات آپدیت کنید.",
             )
-        return "برنامه به‌روز است ✓", "موتور به‌روز است ✓"
+        return "برنامه به‌روز است ✓", _models_up_to_date_text(result)
 
     def cmd_update_check_tick(self, _p: dict) -> dict:
         """Called by the UI at startup. Runs the update check in the
@@ -695,24 +778,42 @@ class Backend:
         ).start()
         return {"ran": True}
 
-    def cmd_download_update(self, p: dict) -> dict:
-        import tempfile
+    # App self-update: staged download -> Telegram-style restart
+    # prompt -> updater script swaps folders after the app exits.
+    def cmd_app_update_status(self, _p: dict) -> dict:
+        return app_update.staged_status()
 
-        dest = Path(tempfile.gettempdir()) / (p.get("name") or "ocr-by-mori-update")
-        updater.download_file(
-            p["url"],
-            dest,
+    def cmd_app_update_download(self, p: dict) -> dict:
+        return app_update.download_and_stage(
+            p.get("url") or "",
+            p.get("version") or "",
+            expected_size=int(p["size"]) if p.get("size") else None,
+            sha256=p.get("digest") or p.get("sha256"),
             progress_cb=lambda done, total: self.emit(
-                "update_progress", {"done": done, "total": total}
+                "app_update_progress",
+                {
+                    "done": done,
+                    "total": total,
+                    "percent": int(done * 100 / total) if total else 0,
+                },
             ),
         )
-        return {"path": str(dest)}
+
+    cmd_app_update_download._async = True  # type: ignore[attr-defined]
+
+    def cmd_app_update_install(self, p: dict) -> dict:
+        # Launches the updater script; the UI exits immediately after.
+        return app_update.launch_staged_install(int(p.get("app_pid") or 0))
+
+    # Legacy command names kept as guarded aliases (no arbitrary
+    # URL/path install any more).
+    def cmd_download_update(self, p: dict) -> dict:
+        return self.cmd_app_update_download(p)
 
     cmd_download_update._async = True  # type: ignore[attr-defined]
 
     def cmd_install_update(self, p: dict) -> dict:
-        message = updater.install_update(Path(p["path"]))
-        return {"message": message}
+        return self.cmd_app_update_install(p)
 
     # engine update (Settings -> «موتور کتاب»)
     def cmd_engine_info(self, _p: dict) -> dict:
@@ -754,8 +855,8 @@ def main() -> None:
         "ready",
         {
             "app_version": APP_VERSION,
-            "engine_version": ENGINE_VERSION,
-            "model_version": MODEL_VERSION,
+            "engine_version": engine_update.active_engine_version(),
+            "model_version": engine.installed_model_version(),
         },
     )
     threading.Timer(1.0, backend.indexer.start).start()
