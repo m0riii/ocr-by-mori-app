@@ -7,12 +7,12 @@ modules are carried over from v0.5 unchanged.
 
 # App version. Versioning rule (Mori, 2026-12-09): the first release is
 # v0.1, then go up in order (0.2, 0.3, ...) — NEVER jump straight to v1.0.
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 APP_VERSION = __version__
 
 # Ketab OCR engine version bundled with this build (kept in sync with
 # requirements.txt; the check-engine workflow bumps both together).
-ENGINE_VERSION = "1.7.0"
+ENGINE_VERSION = "1.8.1"
 
 # Ketab OCR reader model version used by the bundled engine.
 MODEL_VERSION = "v10"

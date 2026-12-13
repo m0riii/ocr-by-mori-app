@@ -66,7 +66,7 @@ def _save_json(path: Path, data: dict) -> None:
 # migrated on load. The update check runs automatically every
 # 10 days (no toggle); only its timestamp is stored.
 DEFAULT_SETTINGS = {
-    "theme": "dark",  # "light" | "dark" (default dark)
+    "theme": "light",  # "light" | "dark" (default light)
     "language": "fa",  # "fa" | "en"
     "last_update_check": "",  # ISO timestamp of the last 10-day check
     "github_token": "",
@@ -77,6 +77,18 @@ DEFAULT_SETTINGS = {
     # Fixed sender name shown to LocalSend devices (editable in the
     # send dialog, pencil icon); never random like LocalSend's own.
     "localsend_alias": "OCR by Mori",
+    # Ketab package version whose models were last downloaded in-app.
+    # The bundled engine *code* may be older; this stops the update
+    # check from offering the same model update forever.
+    "engine_models_version": "",
+    "engine_version_installed": "",  # legacy name for the same thing
+    # Downloaded ketab-ocr *code* installed in-app under
+    # app_data/engine/<version>/ (full engine update). Previous kept
+    # for rollback if the new code fails to import at startup.
+    "engine_code_version": "",
+    "engine_code_previous": "",
+    "engine_code_error": "",
+    "model_version_installed": "",
 }
 
 
@@ -84,6 +96,14 @@ def load_settings() -> dict:
     settings = _load_json(app_data_dir() / "settings.json", DEFAULT_SETTINGS)
     merged = dict(DEFAULT_SETTINGS)
     merged.update(settings)
+    # Migrate the legacy key: engine_version_installed was only ever
+    # written after a successful in-app model download, so it is
+    # exactly the models version (existing installs must not be
+    # offered the same update again).
+    if not merged.get("engine_models_version") and settings.get(
+        "engine_version_installed"
+    ):
+        merged["engine_models_version"] = settings["engine_version_installed"]
     if "theme" not in settings and settings.get("appearance") in ("light", "dark"):
         merged["theme"] = settings["appearance"]
     # Legacy auto-update keys are dropped: the check is automatic
