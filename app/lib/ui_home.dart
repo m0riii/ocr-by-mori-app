@@ -1334,6 +1334,23 @@ class _OcrAppState extends State<OcrApp> {
             'page': visiblePage,
           }),
         ),
+        // «ارسال فایل»: transfer dialog preloaded with the visible
+        // page; backend extracts it as a single-page PDF on send.
+        onSendFile: (visiblePage) {
+          final ctx = _navKey.currentContext;
+          if (ctx == null) return;
+          unawaited(_withTransferDialog(
+            () => showDialog<void>(
+              context: ctx,
+              builder: (_) => _TransferDialog(
+                backend: _backend,
+                tokens: t,
+                pageFilePath: '${file['path']}',
+                pageNumber: visiblePage,
+              ),
+            ),
+          ));
+        },
       ),
     );
   }

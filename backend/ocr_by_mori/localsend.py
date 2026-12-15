@@ -252,6 +252,68 @@ def _local_ipv4s() -> list[str]:
     return [i["ip"] for i in _lan_interfaces()]
 
 
+def all_interfaces() -> list[dict]:
+    """Every up IPv4 interface (LAN + VPN + other), for the transfer
+    page IP list like the LocalSend phone app. Each entry:
+    {ip, kind: "lan"|"vpn"|"other", point_to_point, private}.
+    LAN interfaces (the ones discovery/send use) come first."""
+    lan_ips = _local_ipv4s()
+    ifaces = _windows_interfaces()
+    if not ifaces:
+        seen: dict[str, dict] = {}
+        route = _route_ipv4()
+        if route:
+            seen[route] = {"ip": route, "loopback": False,
+                           "point_to_point": False}
+        try:
+            for info in socket.getaddrinfo(
+                socket.gethostname(), None, socket.AF_INET
+            ):
+                ip = info[4][0]
+                seen.setdefault(
+                    ip, {"ip": ip, "loopback": False,
+                         "point_to_point": False}
+                )
+        except OSError:
+            pass
+        for ip in lan_ips:
+            seen.setdefault(
+                ip, {"ip": ip, "loopback": False, "point_to_point": False}
+            )
+        ifaces = list(seen.values())
+    out: list[dict] = []
+    seen_ips: set[str] = set()
+    for i in ifaces:
+        ip = i["ip"]
+        if (
+            ip in seen_ips
+            or i["loopback"]
+            or ip.startswith(("127.", "169.254.", "0."))
+        ):
+            continue
+        seen_ips.add(ip)
+        if ip in lan_ips:
+            kind = "lan"
+        elif i["point_to_point"] or not _is_private_ipv4(ip):
+            kind = "vpn"
+        else:
+            kind = "other"
+        out.append({
+            "ip": ip,
+            "kind": kind,
+            "point_to_point": bool(i["point_to_point"]),
+            "private": _is_private_ipv4(ip),
+        })
+    # LAN first (in discovery order), then VPN, then other.
+    order = {"lan": 0, "vpn": 1, "other": 2}
+    out.sort(key=lambda i: (
+        order[i["kind"]],
+        lan_ips.index(i["ip"]) if i["ip"] in lan_ips else 99,
+        i["ip"],
+    ))
+    return out
+
+
 def _multicast_socket(ips: list[str]) -> socket.socket | None:
     """UDP socket joined to the discovery group on EVERY LAN
     interface (joining only the default route misses the LAN when
@@ -409,14 +471,23 @@ def discover(timeout: float = 6.0) -> list[dict]:
     sock = _multicast_socket(ips)
     try:
         if sock is not None:
-            for _ in range(3):
-                _send_announce(sock, ips)
-                time.sleep(0.2)
+            _send_announce(sock, ips)
+            next_announce = time.time() + 1.0
             while time.time() < deadline:
-                sock.settimeout(max(0.05, deadline - time.time()))
+                # Keep announcing through the whole window: a phone
+                # that opens LocalSend (or switches network) mid-scan
+                # still hears us and answers with /register.
+                if time.time() >= next_announce:
+                    _send_announce(sock, ips)
+                    next_announce = time.time() + 1.0
+                sock.settimeout(
+                    max(0.05, min(deadline, next_announce) - time.time())
+                )
                 try:
                     data, addr = sock.recvfrom(65535)
-                except (socket.timeout, OSError):
+                except socket.timeout:
+                    continue
+                except OSError:
                     break
                 try:
                     dev = _device_from(json.loads(data), addr[0])
@@ -439,11 +510,40 @@ def discover(timeout: float = 6.0) -> list[dict]:
 
 
 # ---------------------------------------------------------------- sending
+def _source_for(ip: str) -> str | None:
+    """LAN address to send from when talking to `ip`.
+
+    Without an explicit source, Windows picks by routing table — with
+    a VPN owning the default route, the connection to the phone can
+    leave from the VPN address, so the phone registers/replies to an
+    address it cannot reach and this PC never shows up on it (seen
+    2026-12-15: PC found iPhone 192.168.1.101, phone never listed
+    «Desktop Mori» 192.168.1.102). Binding to the interface that
+    shares the target's /24 keeps the whole exchange on the LAN.
+    """
+    target = ip.split(".")
+    if len(target) != 4:
+        return None
+    for local in _local_ipv4s():
+        if local == ip:
+            continue
+        if local.split(".")[:3] == target[:3]:
+            return local
+    return None
+
+
 def _connect(ip: str, port: int, protocol: str, timeout: float = 10.0):
+    source = _source_for(ip)
+    source_address = (source, 0) if source else None
     if protocol == "https":
         ctx = ssl._create_unverified_context()  # noqa: S323 - LAN self-signed
-        return http.client.HTTPSConnection(ip, port, timeout=timeout, context=ctx)
-    return http.client.HTTPConnection(ip, port, timeout=timeout)
+        return http.client.HTTPSConnection(
+            ip, port, timeout=timeout, context=ctx,
+            source_address=source_address,
+        )
+    return http.client.HTTPConnection(
+        ip, port, timeout=timeout, source_address=source_address
+    )
 
 
 def extract_pdf_page(src: Path, page: int, dest_dir: Path | None = None) -> Path:
@@ -863,7 +963,7 @@ def _unique_path(folder: Path, name: str) -> Path:
 
 
 class _ReceiverHandler(BaseHTTPRequestHandler):
-    server_version = "OCRByMori/0.9.1"
+    server_version = "OCRByMori/0.9.2"
 
     def log_message(self, *_args):
         pass
@@ -1030,6 +1130,16 @@ class _ReceiverHandler(BaseHTTPRequestHandler):
                 state["busy"] = False
 
 
+_announce_wake = threading.Event()
+
+
+def announce_now() -> None:
+    """Wake the announce loop to re-announce immediately (transfer
+    dialog opened / manual refresh), instead of waiting for the
+    next 5 s tick."""
+    _announce_wake.set()
+
+
 def _announce_loop(state: dict) -> None:
     """Listen for discovery announces and answer by registering with
     the announcer, so senders see this device with its fixed alias.
@@ -1044,12 +1154,25 @@ def _announce_loop(state: dict) -> None:
         sock.settimeout(1.0)
         _send_announce(sock, ips)
         rejoin_at = time.time() + 30
+        next_announce = time.time() + 5
         try:
             while not state["stop"].is_set() and time.time() < rejoin_at:
+                if _local_ipv4s() != ips:
+                    break  # VPN toggled: rejoin on the new interfaces now
+                # Re-announce every few seconds, not just on rejoin:
+                # a phone that opens its Send tab (or switches back to
+                # the home network in its IP list) should see this PC
+                # within seconds, not up to half a minute later.
+                if time.time() >= next_announce or _announce_wake.is_set():
+                    _announce_wake.clear()
+                    _send_announce(sock, ips)
+                    next_announce = time.time() + 5
                 try:
                     data, addr = sock.recvfrom(65535)
-                except (socket.timeout, OSError):
+                except socket.timeout:
                     continue
+                except OSError:
+                    break  # stale socket (interface gone): rejoin fresh
                 try:
                     info = json.loads(data)
                 except Exception:
@@ -1058,6 +1181,18 @@ def _announce_loop(state: dict) -> None:
                     continue
                 if not info.get("announce"):
                     continue
+                try:
+                    reply = json.dumps(own_info(announce=False)).encode()
+                    for ip in ips or [None]:
+                        if ip:
+                            sock.setsockopt(
+                                socket.IPPROTO_IP,
+                                socket.IP_MULTICAST_IF,
+                                socket.inet_aton(ip),
+                            )
+                        sock.sendto(reply, (MULTICAST_GROUP, PORT))
+                except OSError:
+                    pass
                 # Answer: POST /register to the announcer with our info.
                 port = int(info.get("port") or PORT)
                 protocol = str(info.get("protocol") or "http")
@@ -1093,7 +1228,8 @@ def start_receiver(ask_cb, progress_cb=None, done_cb=None,
     with _receiver_lock:
         if _receiver is not None:
             return {"listening": True, "alias": get_alias(),
-                    "ips": _local_ipv4s(), "port": PORT}
+                    "ips": _local_ipv4s(), "interfaces": all_interfaces(),
+                    "port": PORT}
         if not default_dir:
             default_dir = str(Path.home() / "Downloads" / "OCR by Mori")
         state = {
@@ -1114,7 +1250,8 @@ def start_receiver(ask_cb, progress_cb=None, done_cb=None,
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=_announce_loop, args=(state,), daemon=True).start()
     return {"listening": True, "alias": get_alias(),
-            "ips": _local_ipv4s(), "port": PORT}
+            "ips": _local_ipv4s(), "interfaces": all_interfaces(),
+            "port": PORT}
 
 
 def receiver_status() -> dict:
@@ -1122,5 +1259,6 @@ def receiver_status() -> dict:
         "listening": _receiver is not None,
         "alias": get_alias(),
         "ips": _local_ipv4s(),
+        "interfaces": all_interfaces(),
         "port": PORT,
     }

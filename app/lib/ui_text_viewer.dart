@@ -11,6 +11,7 @@ class _TextViewerDialog extends StatefulWidget {
   final int initialPage;
   final String query;
   final ValueChanged<int> onOpenFile;
+  final ValueChanged<int>? onSendFile;
   const _TextViewerDialog({
     required this.tokens,
     required this.backend,
@@ -20,6 +21,7 @@ class _TextViewerDialog extends StatefulWidget {
     required this.initialPage,
     required this.query,
     required this.onOpenFile,
+    this.onSendFile,
   });
   @override
   State<_TextViewerDialog> createState() => _TextViewerDialogState();
@@ -632,6 +634,15 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                 },
                 child: Text(tr('openFile')),
               ),
+              if (_isPdf && widget.onSendFile != null)
+                TextButton.icon(
+                  onPressed: () {
+                    _trackVisiblePage();
+                    widget.onSendFile!(_currentPage);
+                  },
+                  icon: const Icon(Icons.send_outlined, size: 16),
+                  label: Text(tr('sendFile')),
+                ),
               TextButton(
                 onPressed: () async {
                   final text = widget.pages

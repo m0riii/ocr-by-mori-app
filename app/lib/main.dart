@@ -113,6 +113,8 @@ class L10n {
     'openFile': 'باز کردن فایل',
     'openPage': 'باز کردن',
     'exportPagePdf': 'خروجی PDF',
+    'sendFile': 'ارسال فایل',
+    'sendPageLabel': 'صفحهٔ {n} از {name}',
     'pagePdfSaved': 'صفحه ذخیره شد ✓ {path}',
     'pagePdfExportFailed': 'خروجی PDF ناموفق بود: {e}',
     'zoomIn': 'بزرگ‌نمایی',
@@ -179,6 +181,10 @@ class L10n {
     'manualIpPlaceholder': '192.168.1.5',
     'invalidIp': 'IP درست نیست؛ مثل 192.168.1.5 وارد کن',
     'yourIp': 'IP شما: {ip}',
+    'yourNetworks': 'شبکه‌های شما:',
+    'lanNetwork': 'شبکه داخلی',
+    'vpnNetwork': 'VPN',
+    'otherNetwork': 'شبکه دیگر',
     'sendingPct': 'در حال ارسال… {n}٪',
     'sentOk': 'ارسال شد ✓',
     'sendFailed': 'ارسال ناموفق بود: {e}',
@@ -227,8 +233,11 @@ class L10n {
     'filesSelected': '{n} فایل انتخاب شد',
     'clearSelection': 'پاک کردن انتخاب',
     'whatsNewTitle': 'قابلیت‌های نسخه {v}',
-    'whatsNew09': '⇄ اضافه شدن قابلیت ارسال و دریافت فایل توی شبکه داخلی\n⚡ سریع‌تر و روان‌تر شدن برنامه\n🛠 رفع باگ‌های جزئی',
+    'whatsNew09':
+        '⇄ اضافه شدن قابلیت ارسال و دریافت فایل توی شبکه داخلی\n⚡ سریع‌تر و روان‌تر شدن برنامه\n🛠 رفع باگ‌های جزئی',
     'whatsNew091': '🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
+    'whatsNew092':
+        '⇄ بهتر شدن پیدا کردن دستگاه‌ها توی شبکه داخلی\n🛠 رفع باگ‌های جزئی',
     'languageSection': 'زبان / Language',
   };
 
@@ -290,6 +299,8 @@ class L10n {
     'openFile': 'Open file',
     'openPage': 'Open',
     'exportPagePdf': 'Export PDF',
+    'sendFile': 'Send file',
+    'sendPageLabel': 'Page {n} of {name}',
     'pagePdfSaved': 'Page saved ✓ {path}',
     'pagePdfExportFailed': 'PDF export failed: {e}',
     'zoomIn': 'Zoom in',
@@ -355,6 +366,10 @@ class L10n {
     'manualIpPlaceholder': '192.168.1.5',
     'invalidIp': 'That IP does not look right; e.g. 192.168.1.5',
     'yourIp': 'Your IP: {ip}',
+    'yourNetworks': 'Your networks:',
+    'lanNetwork': 'Local network',
+    'vpnNetwork': 'VPN',
+    'otherNetwork': 'Other network',
     'sendingPct': 'Sending… {n}%',
     'sentOk': 'Sent ✓',
     'sendFailed': 'Sending failed: {e}',
@@ -402,8 +417,11 @@ class L10n {
     'filesSelected': '{n} files selected',
     'clearSelection': 'Clear selection',
     'whatsNewTitle': "What's new in {v}",
-    'whatsNew09': '⇄ Added file sending and receiving on the local network\n⚡ Faster and smoother app\n🛠 Minor bug fixes',
+    'whatsNew09':
+        '⇄ Added file sending and receiving on the local network\n⚡ Faster and smoother app\n🛠 Minor bug fixes',
     'whatsNew091': '🛠 Minor bug fixes and a smoother app',
+    'whatsNew092':
+        '⇄ Better device discovery on the local network\n🛠 Minor bug fixes',
     'languageSection': 'زبان / Language',
   };
 }

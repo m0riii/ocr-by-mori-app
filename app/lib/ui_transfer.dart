@@ -13,7 +13,16 @@ String _fmtSize(int bytes) {
 class _TransferDialog extends StatefulWidget {
   final BackendClient backend;
   final Tokens tokens;
-  const _TransferDialog({required this.backend, required this.tokens});
+  // Preloaded single PDF page (from the text viewer's «ارسال فایل»):
+  // sent via localsend_send with page, backend extracts that page.
+  final String? pageFilePath;
+  final int? pageNumber;
+  const _TransferDialog({
+    required this.backend,
+    required this.tokens,
+    this.pageFilePath,
+    this.pageNumber,
+  });
   @override
   State<_TransferDialog> createState() => _TransferDialogState();
 }
@@ -24,6 +33,7 @@ class _TransferDialogState extends State<_TransferDialog> {
   List<Map<String, dynamic>> _devices = [];
   final List<String> _files = [];
   bool _searching = false;
+  bool _scanning = false;
   bool _sending = false;
   double? _sendPercent;
   double? _receivePercent;
@@ -31,16 +41,27 @@ class _TransferDialogState extends State<_TransferDialog> {
   String? _lastReceived;
   final _manualIpController = TextEditingController();
   StreamSubscription<BackendEvent>? _sub;
+  Timer? _discoverTimer;
+  final Map<String, DateTime> _deviceSeen = {};
 
   @override
   void initState() {
     super.initState();
     _sub = widget.backend.events.listen(_onEvent);
     _load();
+    // Continuous discovery while the dialog is open: a phone that
+    // opens LocalSend later (or after a VPN toggle) must appear
+    // without closing/reopening the app. Backend scan takes a few
+    // seconds; _discover() guards against overlap.
+    _discoverTimer = Timer.periodic(
+      const Duration(seconds: 4),
+      (_) => unawaited(_discover()),
+    );
   }
 
   @override
   void dispose() {
+    _discoverTimer?.cancel();
     _sub?.cancel();
     _manualIpController.dispose();
     super.dispose();
@@ -50,9 +71,8 @@ class _TransferDialogState extends State<_TransferDialog> {
     if (!mounted) return;
     switch (e.name) {
       case 'transfer_send_progress':
-        setState(
-          () => _sendPercent = (e.data['percent'] as num?)?.toDouble(),
-        );
+      case 'localsend_progress':
+        setState(() => _sendPercent = (e.data['percent'] as num?)?.toDouble());
       case 'transfer_receive_progress':
         setState(
           () => _receivePercent = (e.data['percent'] as num?)?.toDouble(),
@@ -75,17 +95,41 @@ class _TransferDialogState extends State<_TransferDialog> {
   }
 
   Future<void> _discover() async {
-    if (_searching) return;
-    setState(() => _searching = true);
+    if (_scanning) return;
+    _scanning = true;
+    // Spinner only until first devices appear; background rescans
+    // must not flicker the UI every few seconds.
+    if (_devices.isEmpty) setState(() => _searching = true);
     try {
-      final r = await widget.backend.call('localsend_discover');
+      final r = await widget.backend.call('localsend_discover', {
+        'timeout': 3.5,
+      });
       if (!mounted) return;
-      setState(
-        () => _devices = (r['devices'] as List)
-            .cast<Map<String, dynamic>>(),
-      );
+      final now = DateTime.now();
+      final found = (r['devices'] as List).cast<Map<String, dynamic>>();
+      setState(() {
+        // Merge, never replace with an empty result: keep devices
+        // seen recently, drop only ones unseen for >20 s.
+        final byIp = {for (final d in _devices) '${d['ip']}': d};
+        for (final d in found) {
+          byIp['${d['ip']}'] = d;
+          _deviceSeen['${d['ip']}'] = now;
+        }
+        byIp.removeWhere((ip, _) {
+          final seen = _deviceSeen[ip];
+          return seen == null ||
+              now.difference(seen) > const Duration(seconds: 20);
+        });
+        _devices = byIp.values.toList()
+          ..sort(
+            (a, b) => '${a['alias']}'.toLowerCase().compareTo(
+              '${b['alias']}'.toLowerCase(),
+            ),
+          );
+      });
     } catch (_) {
     } finally {
+      _scanning = false;
       if (mounted) setState(() => _searching = false);
     }
   }
@@ -103,20 +147,33 @@ class _TransferDialogState extends State<_TransferDialog> {
     });
   }
 
+  bool get _hasPage => widget.pageFilePath != null && widget.pageNumber != null;
+  bool get _hasPayload => _files.isNotEmpty || _hasPage;
+
   Future<void> _sendTo(Map<String, dynamic> device) async {
-    if (_files.isEmpty || _sending) return;
+    if (!_hasPayload || _sending) return;
     setState(() {
       _sending = true;
       _sendPercent = 0;
       _message = '';
     });
     try {
-      final r = await widget.backend.call('transfer_send_files', {
-        'ip': device['ip'],
-        'port': device['port'],
-        'protocol': device['protocol'],
-        'paths': _files,
-      });
+      // Page mode sends the single shown page as its own PDF
+      // (backend extracts it); file mode sends picked files.
+      final r = _hasPage && _files.isEmpty
+          ? await widget.backend.call('localsend_send', {
+              'ip': device['ip'],
+              'port': device['port'],
+              'protocol': device['protocol'],
+              'path': widget.pageFilePath,
+              'page': widget.pageNumber,
+            })
+          : await widget.backend.call('transfer_send_files', {
+              'ip': device['ip'],
+              'port': device['port'],
+              'protocol': device['protocol'],
+              'paths': _files,
+            });
       if (!mounted) return;
       setState(() {
         _message = r['sent'] == true
@@ -142,7 +199,8 @@ class _TransferDialogState extends State<_TransferDialog> {
   Future<void> _sendToManualIp() async {
     final ip = _manualIpController.text.trim();
     final parts = ip.split('.');
-    final valid = parts.length == 4 &&
+    final valid =
+        parts.length == 4 &&
         parts.every((x) {
           final n = int.tryParse(x);
           return n != null && n >= 0 && n <= 255;
@@ -155,9 +213,7 @@ class _TransferDialogState extends State<_TransferDialog> {
   }
 
   Future<void> _editName() async {
-    final controller = TextEditingController(
-      text: '${_status['alias'] ?? ''}',
-    );
+    final controller = TextEditingController(text: '${_status['alias'] ?? ''}');
     final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => Directionality(
@@ -312,7 +368,14 @@ class _TransferDialogState extends State<_TransferDialog> {
                                 border: Border.all(color: t.accent),
                               ),
                               child: Text(
-                                _files.isEmpty
+                                _files.isEmpty && _hasPage
+                                    ? tr('sendPageLabel', {
+                                        'n': fa(widget.pageNumber!),
+                                        'name': widget.pageFilePath!
+                                            .split(RegExp(r'[\\/]'))
+                                            .last,
+                                      })
+                                    : _files.isEmpty
                                     ? tr('dropFilesHere')
                                     : '${tr('filesSelected', {'n': fa(_files.length)})}\n${_files.map((p) => p.split(RegExp(r'[\\/]')).last).join('، ')}',
                                 textAlign: TextAlign.center,
@@ -385,7 +448,7 @@ class _TransferDialogState extends State<_TransferDialog> {
                                 ),
                                 _BlueButton(
                                   label: tr('sendTo'),
-                                  onTap: _files.isEmpty || _sending
+                                  onTap: !_hasPayload || _sending
                                       ? null
                                       : () => unawaited(_sendTo(d)),
                                 ),
@@ -422,7 +485,7 @@ class _TransferDialogState extends State<_TransferDialog> {
                             const SizedBox(width: 10),
                             _BlueButton(
                               label: tr('sendTo'),
-                              onTap: _files.isEmpty || _sending
+                              onTap: !_hasPayload || _sending
                                   ? null
                                   : () => unawaited(_sendToManualIp()),
                             ),
@@ -491,7 +554,61 @@ class _TransferDialogState extends State<_TransferDialog> {
                                   ),
                                 ],
                               ),
-                              if ((_status['ips'] as List?)?.isNotEmpty ==
+                              // All PC IPs (LAN + VPN), like the
+                              // LocalSend phone app list.
+                              if ((_status['interfaces'] as List?)
+                                      ?.isNotEmpty ==
+                                  true) ...[
+                                const SizedBox(height: 10),
+                                Text(
+                                  tr('yourNetworks'),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF14532D),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                for (final iface
+                                    in (_status['interfaces'] as List)
+                                        .cast<Map<String, dynamic>>())
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Row(
+                                      children: [
+                                        Text(
+                                          iface['kind'] == 'lan' ? '🟢' : '⚪',
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Directionality(
+                                          textDirection: TextDirection.ltr,
+                                          child: Text(
+                                            '${iface['ip']}',
+                                            style: TextStyle(
+                                              color: const Color(0xFF166534),
+                                              fontWeight: iface['kind'] == 'lan'
+                                                  ? FontWeight.w800
+                                                  : FontWeight.normal,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          tr(
+                                            iface['kind'] == 'lan'
+                                                ? 'lanNetwork'
+                                                : iface['kind'] == 'vpn'
+                                                ? 'vpnNetwork'
+                                                : 'otherNetwork',
+                                          ),
+                                          style: const TextStyle(
+                                            color: Color(0xFF166534),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ] else if ((_status['ips'] as List?)
+                                      ?.isNotEmpty ==
                                   true) ...[
                                 const SizedBox(height: 6),
                                 Directionality(
@@ -609,8 +726,7 @@ Future<void> _showTransferRequest(
   Map<String, dynamic> data,
 ) async {
   final sender = (data['sender'] as Map?)?.cast<String, dynamic>() ?? {};
-  final files = (data['files'] as List? ?? [])
-      .cast<Map<String, dynamic>>();
+  final files = (data['files'] as List? ?? []).cast<Map<String, dynamic>>();
   var saveDir = '${data['save_dir'] ?? ''}';
   final askSaveDir = data['ask_save_dir'] == true;
   var remember = true;
@@ -701,8 +817,7 @@ Future<void> _showTransferRequest(
                   ),
                   CheckboxListTile(
                     value: remember,
-                    onChanged: (v) =>
-                        setLocal(() => remember = v ?? true),
+                    onChanged: (v) => setLocal(() => remember = v ?? true),
                     title: Text(
                       tr('alwaysSaveHere'),
                       style: TextStyle(color: t.textBody),
