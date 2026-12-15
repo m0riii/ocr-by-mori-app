@@ -1,4 +1,4 @@
-name: Build v0.6 (Flutter + backend)
+name: Build Windows
 
 on:
   push:
