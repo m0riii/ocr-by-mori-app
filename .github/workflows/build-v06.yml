@@ -71,10 +71,6 @@ jobs:
           Copy-Item 'backend/dist/ocr-backend/*' 'dist/OCR by Mori/' -Recurse -Force
           Copy-Item 'backend/ketab_models' 'dist/OCR by Mori/ketab_models' -Recurse -Force
           Compress-Archive -Path 'dist/OCR by Mori' -DestinationPath 'OCR-by-Mori-windows.zip'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: OCR-by-Mori-windows
-          path: OCR-by-Mori-windows.zip
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         shell: pwsh
