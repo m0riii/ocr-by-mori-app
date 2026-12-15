@@ -10,11 +10,9 @@
 ![انتقال فایل](screenshots/transfer.png)
 ![نمایش متن](screenshots/text-view.png)
 
-آخرین نسخه: **v0.9**
-
 ## دانلود
 
-[دانلود نسخه ویندوز (v0.9)](https://github.com/m0riii/ocr-by-mori-app/releases/download/v0.9/OCR-by-Mori-windows.zip)
+[🪟 دانلود نسخه ویندوز](https://github.com/m0riii/ocr-by-mori-app/releases/latest/download/OCR-by-Mori-windows.zip)
 
 حجم فایل حدود ۳۳۵ مگابایت است. بعد از دانلود، فایل زیپ را از حالت فشرده خارج کنید و برنامه را اجرا کنید؛ نیازی به نصب جداگانه نیست.
 
