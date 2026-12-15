@@ -46,6 +46,11 @@ class _OcrAppState extends State<OcrApp> {
   String? _engineUpdateVersion;
   double? _convertProgress;
   bool _converting = false;
+  // While a transfer dialog is open the home DropTarget must be
+  // disabled: desktop_drop delivers drops to targets behind
+  // dialogs too, so v0.9 OCR-converted files dropped for sending
+  // (epub/txt appeared beside the source file).
+  int _transferDialogs = 0;
   Timer? _searchDebounce;
   StreamSubscription<BackendEvent>? _eventSub;
 
@@ -161,7 +166,9 @@ class _OcrAppState extends State<OcrApp> {
       case 'transfer_request':
         final ctx = _navKey.currentContext;
         if (ctx != null) {
-          unawaited(_showTransferRequest(ctx, _backend, t, e.data));
+          unawaited(_withTransferDialog(
+            () => _showTransferRequest(ctx, _backend, t, e.data),
+          ));
         }
       case 'transfer_received':
         setState(
@@ -228,27 +235,14 @@ class _OcrAppState extends State<OcrApp> {
   }
 
   Future<void> _restoreSession() async {
-    final path = '${_settings['last_selected_path'] ?? ''}';
-    final page = (_settings['last_selected_page'] as num?)?.toInt() ?? 1;
-    if (path.isNotEmpty) {
-      // Ignore gracefully if the book/folder no longer exists.
-      for (final row in _archiveFiles) {
-        if (row['path'] == path) {
-          _selectedBook = row;
-          break;
-        }
-      }
-    }
+    // Query/results restore only. The selection (and its bottom
+    // bar) deliberately does NOT come back on startup (Mori
+    // 2026-12-15: «هربار برنامه باز میشه این پایینش میاد، میشه نیاد؟»).
     final query = '${_settings['last_query'] ?? ''}'.trim();
     if (query.isEmpty) return;
     _searchController.text = query;
     _searchController.selection = TextSelection.collapsed(offset: query.length);
     await _doSearch(record: false);
-    if (!mounted || path.isEmpty) return;
-    final i = _results.indexWhere(
-      (r) => r['path'] == path && (r['page'] as num?)?.toInt() == page,
-    );
-    if (i >= 0) setState(() => _selectedResultIndex = i);
   }
 
   void _selectResult(int i) {
@@ -555,6 +549,7 @@ class _OcrAppState extends State<OcrApp> {
       );
     }
     return DropTarget(
+      enable: _transferDialogs == 0,
       onDragDone: (detail) {
         if (detail.files.isNotEmpty) {
           unawaited(_convert(detail.files.first.path));
@@ -1360,15 +1355,25 @@ class _OcrAppState extends State<OcrApp> {
   }
 
 
+  /// Runs [body] with the home drop-to-convert target disabled.
+  Future<void> _withTransferDialog(Future<void> Function() body) async {
+    if (mounted) setState(() => _transferDialogs++);
+    try {
+      await body();
+    } finally {
+      if (mounted) setState(() => _transferDialogs--);
+    }
+  }
+
   void _openTransfer() {
     final ctx = _navKey.currentContext;
     if (ctx == null) return;
-    unawaited(
-      showDialog<void>(
+    unawaited(_withTransferDialog(
+      () => showDialog<void>(
         context: ctx,
         builder: (_) => _TransferDialog(backend: _backend, tokens: t),
       ),
-    );
+    ));
   }
 
   /// What's-new popup at the top after an update (Mori 2026-12-15):

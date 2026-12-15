@@ -175,6 +175,10 @@ class L10n {
     'noDevicesFound':
         'دستگاهی پیدا نشد. مطمئن شوید LocalSend روی دستگاه مقصد باز است و هر دو روی یک شبکه‌اند.',
     'refresh': 'تازه‌سازی',
+    'manualIpHint': 'اگه دستگاه پیدا نشد، IP اون رو دستی وارد کن',
+    'manualIpPlaceholder': '192.168.1.5',
+    'invalidIp': 'IP درست نیست؛ مثل 192.168.1.5 وارد کن',
+    'yourIp': 'IP شما: {ip}',
     'sendingPct': 'در حال ارسال… {n}٪',
     'sentOk': 'ارسال شد ✓',
     'sendFailed': 'ارسال ناموفق بود: {e}',
@@ -224,6 +228,7 @@ class L10n {
     'clearSelection': 'پاک کردن انتخاب',
     'whatsNewTitle': 'قابلیت‌های نسخه {v}',
     'whatsNew09': '⇄ اضافه شدن قابلیت ارسال و دریافت فایل توی شبکه داخلی\n⚡ سریع‌تر و روان‌تر شدن برنامه\n🛠 رفع باگ‌های جزئی',
+    'whatsNew091': '🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
     'languageSection': 'زبان / Language',
   };
 
@@ -346,6 +351,10 @@ class L10n {
     'noDevicesFound':
         'No device found. Make sure LocalSend is open on the other device and both are on the same network.',
     'refresh': 'Refresh',
+    'manualIpHint': 'Device not found? Enter its IP manually',
+    'manualIpPlaceholder': '192.168.1.5',
+    'invalidIp': 'That IP does not look right; e.g. 192.168.1.5',
+    'yourIp': 'Your IP: {ip}',
     'sendingPct': 'Sending… {n}%',
     'sentOk': 'Sent ✓',
     'sendFailed': 'Sending failed: {e}',
@@ -394,6 +403,7 @@ class L10n {
     'clearSelection': 'Clear selection',
     'whatsNewTitle': "What's new in {v}",
     'whatsNew09': '⇄ Added file sending and receiving on the local network\n⚡ Faster and smoother app\n🛠 Minor bug fixes',
+    'whatsNew091': '🛠 Minor bug fixes and a smoother app',
     'languageSection': 'زبان / Language',
   };
 }

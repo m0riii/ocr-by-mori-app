@@ -6,7 +6,7 @@ Flow (Telegram-style, like the engine update):
      sha256 when the release metadata provides them, and safely
      extracts it there. Nothing in the install folder is touched.
   2. The UI then offers «راه‌اندازی مجدد» / «بعداً». On restart,
-     ``launch_staged_install`` writes a PowerShell updater that waits
+     ``launch_staged_install`` writes a cmd (.bat) updater that waits
      for the app + backend processes to exit, swaps the staged payload
      into the install folder (keeping the previous install as a
      sibling ``.backup`` folder for rollback), relaunches the app and
@@ -318,8 +318,20 @@ def download_and_stage(
     return info
 
 
-def _ps_quote(path: Path | str) -> str:
-    return "'" + str(path).replace("'", "''") + "'"
+def _bat_escape(value: Path | str) -> str:
+    """Escape a literal path for a .bat file: % must be doubled or
+    cmd would expand it as a variable. (Double quotes cannot appear
+    in Windows paths, so quoted set "..." is safe.)"""
+    return str(value).replace("%", "%%")
+
+
+def _append_log(log: Path, message: str) -> None:
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {message}\n")
+    except OSError:
+        pass
 
 
 def write_updater_script(
@@ -329,68 +341,100 @@ def write_updater_script(
     install_dir: Path,
     app_pid: int,
     backend_pid: int,
+    run_id: str = "",
 ) -> Path:
-    """PowerShell updater: wait for exit, swap folders (previous
-    install kept as ``<install>.backup``), relaunch, clean staging."""
+    """cmd (.bat) updater: wait for exit, swap folders (previous
+    install kept as ``<install>.backup``), relaunch, clean staging.
+
+    v0.9 used a hidden PowerShell script that never ran on Mori's PC
+    (no log, .ps1 left behind, old version relaunched -> update
+    loop). A .bat has no execution-policy gate, runs in a visible
+    console, and logs from its very first line; the backend also
+    writes the log before launching and verifies the "updater
+    started" marker before telling the UI it may exit.
+    """
     root = update_root()
     root.mkdir(parents=True, exist_ok=True)
-    script = root / "apply-update.ps1"
+    script = root / "apply-update.bat"
     log = root / "apply-update.log"
-    script.write_text(
-        "$ErrorActionPreference = 'Stop'\n"
-        f"$payload = {_ps_quote(payload_dir)}\n"
-        f"$staging = {_ps_quote(staging_dir)}\n"
-        f"$install = {_ps_quote(install_dir)}\n"
-        f"$log = {_ps_quote(log)}\n"
-        "function Log($m) { Add-Content -LiteralPath $log -Value "
-        "((Get-Date -Format s) + ' ' + $m) }\n"
-        "try {\n"
-        # Wait for the Flutter app and this backend to fully exit so
-        # no exe/dll is locked during the swap.
-        f"  foreach ($pidToWait in @({int(app_pid)}, {int(backend_pid)})) {{\n"
-        "    if ($pidToWait -gt 0) {\n"
-        "      try { Wait-Process -Id $pidToWait -Timeout 120 "
-        "-ErrorAction SilentlyContinue } catch {}\n"
-        "    }\n"
-        "  }\n"
-        "  Start-Sleep -Seconds 1\n"
-        "  $parent = Split-Path -Parent $install\n"
-        "  $leaf = Split-Path -Leaf $install\n"
-        "  $incoming = Join-Path $parent ($leaf + '.incoming')\n"
-        "  $backup = Join-Path $parent ($leaf + '.backup')\n"
-        "  if (Test-Path -LiteralPath $incoming) {\n"
-        "    Remove-Item -LiteralPath $incoming -Recurse -Force\n"
-        "  }\n"
-        "  Copy-Item -LiteralPath $payload -Destination $incoming -Recurse\n"
-        f"  if (-not (Test-Path -LiteralPath (Join-Path $incoming {_ps_quote(APP_EXE)}))) {{\n"
-        "    throw 'staged app exe missing'\n"
-        "  }\n"
-        "  if (Test-Path -LiteralPath $backup) {\n"
-        "    Remove-Item -LiteralPath $backup -Recurse -Force\n"
-        "  }\n"
-        "  Rename-Item -LiteralPath $install -NewName ($leaf + '.backup')\n"
-        "  try {\n"
-        "    Rename-Item -LiteralPath $incoming -NewName $leaf\n"
-        "  } catch {\n"
-        "    Rename-Item -LiteralPath $backup -NewName $leaf\n"
-        "    throw\n"
-        "  }\n"
-        f"  Start-Process -FilePath (Join-Path $install {_ps_quote(APP_EXE)}) "
-        "-WorkingDirectory $install\n"
-        "  Remove-Item -LiteralPath $staging -Recurse -Force "
-        "-ErrorAction SilentlyContinue\n"
-        "  Log 'update applied'\n"
-        "} catch {\n"
-        "  Log ('update failed: ' + $_.Exception.Message)\n"
-        f"  $exe = Join-Path $install {_ps_quote(APP_EXE)}\n"
-        "  if (Test-Path -LiteralPath $exe) {\n"
-        "    Start-Process -FilePath $exe -WorkingDirectory $install\n"
-        "  }\n"
-        "}\n"
-        "Remove-Item -LiteralPath $PSCommandPath -Force "
-        "-ErrorAction SilentlyContinue\n",
-        encoding="utf-8",
-    )
+    # Stale v0.9 PowerShell updater must never run later by accident.
+    (root / "apply-update.ps1").unlink(missing_ok=True)
+    payload = _bat_escape(payload_dir)
+    staging = _bat_escape(staging_dir)
+    install = _bat_escape(install_dir)
+    log_esc = _bat_escape(log)
+    lines = [
+        "@echo off",
+        "chcp 65001 >nul",
+        # First real action: prove we started (backend waits for
+        # this marker before letting the UI exit).
+        f'echo %DATE% %TIME% updater started {run_id} >> "{log_esc}"',
+        "setlocal DisableDelayedExpansion",
+        "title OCR by Mori - update",
+        f'set "PAYLOAD={payload}"',
+        f'set "STAGING={staging}"',
+        f'set "INSTALL={install}"',
+        f'set "LOG={log_esc}"',
+        'for %%I in ("%INSTALL%") do set "PARENT=%%~dpI"',
+        'for %%I in ("%INSTALL%") do set "LEAF=%%~nxI"',
+        'set "INCOMING=%PARENT%%LEAF%.incoming"',
+        'set "BACKUP=%PARENT%%LEAF%.backup"',
+        "echo Updating OCR by Mori, please wait...",
+        f'echo %DATE% %TIME% waiting for app exit >> "%LOG%"',
+    ]
+    for pid in (int(app_pid), int(backend_pid)):
+        if pid > 0:
+            lines += [
+                "set /a TRIES=0",
+                f":wait_{pid}",
+                f'tasklist /FI "PID eq {pid}" /NH 2>nul | find "{pid}" >nul',
+                "if errorlevel 1 goto waited_" + str(pid),
+                "set /a TRIES+=1",
+                "if %TRIES% GEQ 120 goto waited_" + str(pid),
+                "timeout /t 1 /nobreak >nul",
+                f"goto wait_{pid}",
+                f":waited_{pid}",
+            ]
+    lines += [
+        "timeout /t 1 /nobreak >nul",
+        'echo %DATE% %TIME% copying new version >> "%LOG%"',
+        'if exist "%INCOMING%" rmdir /s /q "%INCOMING%"',
+        'robocopy "%PAYLOAD%" "%INCOMING%" /E /NFL /NDL /NJH /NJS /NP >nul',
+        "if errorlevel 8 goto copy_failed",
+        f'if not exist "%INCOMING%\\{APP_EXE}" goto copy_failed',
+        'if exist "%BACKUP%" rmdir /s /q "%BACKUP%"',
+        "set /a TRIES=0",
+        ":swap_old",
+        'move "%INSTALL%" "%BACKUP%" >nul 2>&1',
+        "if not errorlevel 1 goto swapped_old",
+        "set /a TRIES+=1",
+        "if %TRIES% GEQ 15 goto swap_failed",
+        "timeout /t 1 /nobreak >nul",
+        "goto swap_old",
+        ":swapped_old",
+        'move "%INCOMING%" "%INSTALL%" >nul 2>&1',
+        "if not errorlevel 1 goto swapped_new",
+        'move "%BACKUP%" "%INSTALL%" >nul 2>&1',
+        "goto swap_failed",
+        ":swapped_new",
+        'echo %DATE% %TIME% update applied >> "%LOG%"',
+        f'start "" /D "%INSTALL%" "%INSTALL%\\{APP_EXE}"',
+        'rmdir /s /q "%STAGING%" >nul 2>&1',
+        "goto cleanup",
+        ":copy_failed",
+        'echo %DATE% %TIME% update failed: copy >> "%LOG%"',
+        "echo Update failed while copying files. The old version will reopen.",
+        "goto relaunch_old",
+        ":swap_failed",
+        'echo %DATE% %TIME% update failed: swap >> "%LOG%"',
+        "echo Update failed while replacing files. The old version will reopen.",
+        ":relaunch_old",
+        f'if exist "%INSTALL%\\{APP_EXE}" start "" /D "%INSTALL%" "%INSTALL%\\{APP_EXE}"',
+        "pause",
+        ":cleanup",
+        '(goto) 2>nul & del "%~f0"',
+    ]
+    script.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
     return script
 
 
@@ -405,7 +449,12 @@ def install_dir() -> Path | None:
 
 
 def launch_staged_install(app_pid: int) -> dict:
-    """Start the updater script; the UI must exit right after this."""
+    """Start the updater and verify it actually started.
+
+    The UI exits only when this returns normally; any launch failure
+    raises AppUpdateError, which Settings shows while the app stays
+    open (v0.9 exited blindly and looped on the old version).
+    """
     status = staged_status()
     if not status.get("staged"):
         raise AppUpdateError("به‌روزرسانی آماده‌ای برای نصب وجود ندارد.")
@@ -416,28 +465,61 @@ def launch_staged_install(app_pid: int) -> dict:
         raise AppUpdateError(
             "در حالت توسعه نصب خودکار انجام نمی‌شود؛ نسخهٔ منتشرشده را اجرا کنید."
         )
+    run_id = f"{int(time.time())}-{os.getpid()}"
+    log = update_root() / "apply-update.log"
+    # Log exists from this moment, even if launching fails outright.
+    _append_log(
+        log,
+        f"launch requested run={run_id} version={status.get('version')} "
+        f"install={target}",
+    )
     script = write_updater_script(
         payload_dir=Path(status["payload_dir"]),
         staging_dir=Path(status["staging_dir"]),
         install_dir=target,
         app_pid=int(app_pid or 0),
         backend_pid=os.getpid(),
+        run_id=run_id,
     )
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-        subprocess, "DETACHED_PROCESS", 0
+    # Visible console (no CREATE_NO_WINDOW / DETACHED_PROCESS): the
+    # user sees progress and any error instead of a silent loop.
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0) | getattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
     )
-    subprocess.Popen(  # noqa: S603
-        [
-            "powershell",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            str(script),
-        ],
-        creationflags=flags,
-        close_fds=True,
+    try:
+        proc = subprocess.Popen(  # noqa: S603
+            ["cmd", "/c", str(script)],
+            creationflags=flags,
+            close_fds=True,
+        )
+    except OSError as exc:
+        _append_log(log, f"launch failed run={run_id}: {exc}")
+        raise AppUpdateError(
+            "برنامهٔ به‌روزرسانی اجرا نشد؛ برنامه باز می‌ماند. "
+            f"جزئیات در فایل لاگ است: {log}"
+        ) from exc
+    marker = f"updater started {run_id}"
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        try:
+            if marker in log.read_text(encoding="utf-8", errors="replace"):
+                _append_log(log, f"launch verified run={run_id}")
+                return {**status, "installing": True}
+        except OSError:
+            pass
+        if proc.poll() is not None:
+            break
+        time.sleep(0.25)
+    # Updater never proved it started: kill it so it cannot swap
+    # files under the still-running app, and surface the failure.
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    _append_log(
+        log, f"launch not verified run={run_id} exit={proc.poll()}"
     )
-    return {**status, "installing": True}
+    raise AppUpdateError(
+        "برنامهٔ به‌روزرسانی شروع نشد؛ برنامه باز می‌ماند و دوباره "
+        f"تلاش کنید. جزئیات در فایل لاگ است: {log}"
+    )

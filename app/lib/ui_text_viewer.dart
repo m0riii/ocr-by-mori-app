@@ -26,21 +26,10 @@ class _TextViewerDialog extends StatefulWidget {
 }
 
 class _TextViewerDialogState extends State<_TextViewerDialog> {
-  // 0 = original small dialog (680 wide, page small like before),
-  // 1 = fully expanded (980 wide) once a preview is zoomed up.
-  double _zoomT = 0;
-
-  void _onPreviewZoom(double scale) {
-    final t = ((scale - 1) / 2).clamp(0.0, 1.0);
-    if ((t - _zoomT).abs() < 0.01) return;
-    // May be called from a child's didUpdateWidget during build.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && (t - _zoomT).abs() >= 0.01) {
-        setState(() => _zoomT = t);
-      }
-    });
-  }
-
+  // Fixed final size from the start (980 wide, 500 preview): Mori
+  // 2026-12-15 — the dialog used to open small (680) and grow on
+  // zoom, which felt unstable («حس ناامنی بده»). Zoom now happens
+  // only inside the preview; the dialog never resizes.
   final _pageKeys = <int, GlobalKey>{};
   final _listKey = GlobalKey();
   final _scrollController = ScrollController();
@@ -199,7 +188,6 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                 bytes: bytes,
                 page: page,
                 height: 720,
-                expandOnZoom: false,
               ),
             ),
             PositionedDirectional(
@@ -217,14 +205,10 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     );
   }
 
-  // Fixed initial preview height: placeholder and loaded image
-  // occupy the exact same space, so item heights never jump while
-  // scrolling. (v0.8 bug: 220px placeholder grew to ~500px on load,
-  // which kept changing maxScrollExtent mid-drag and pinned the
-  // scrollbar thumb at the bottom.) Mori: page starts small like
-  // before (680 dialog, 430 preview, contain); zooming grows the
-  // dialog/preview out to 980 wide so the page reaches the edges.
-  static const _previewHeight = 430.0;
+  // Fixed preview height (the old fully-zoomed height):
+  // placeholder and loaded image occupy the exact same space, so
+  // item heights never jump while scrolling or zooming.
+  static const _previewHeight = 500.0;
 
   Widget _pagePreview(int page) {
     final t = widget.tokens;
@@ -274,7 +258,6 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
               _showPreviewLarge(page, bytes);
             },
             onZoomChanged: (scale) {
-              _onPreviewZoom(scale);
               if (scale > 1.4) _upgradePreview(page);
             },
           ),
@@ -515,12 +498,10 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                 color: t.textPrimary,
               ),
             ),
-            content: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOut,
-              width: 680 + 300 * _zoomT,
+            content: SizedBox(
+              width: 980,
               // Tall enough that several lines of OCR text below the
-              // 430px preview stay readable without scrolling first
+              // preview stay readable without scrolling first
               // (Mori); capped to the window on short screens.
               height: ((MediaQuery.sizeOf(context).height * 0.84) - 120).clamp(
                 600.0,
@@ -691,12 +672,9 @@ class _ZoomablePreview extends StatefulWidget {
   final double height;
   final VoidCallback? onExpand;
 
-  /// Reports zoom scale so the dialog can expand with it.
+  /// Reports zoom scale (hi-res upgrade trigger only; the box
+  /// size itself never changes).
   final ValueChanged<double>? onZoomChanged;
-
-  /// Grow preview height 430 -> 500 as zoom rises (inline only;
-  /// the large preview is already full size).
-  final bool expandOnZoom;
   const _ZoomablePreview({
     super.key,
     required this.tokens,
@@ -705,7 +683,6 @@ class _ZoomablePreview extends StatefulWidget {
     required this.height,
     this.onExpand,
     this.onZoomChanged,
-    this.expandOnZoom = true,
   });
   @override
   State<_ZoomablePreview> createState() => _ZoomablePreviewState();
@@ -842,13 +819,10 @@ class _ZoomablePreviewState extends State<_ZoomablePreview>
   Widget build(BuildContext context) {
     super.build(context); // AutomaticKeepAliveClientMixin
     final t = widget.tokens;
-    final zoomT = ((_scale - 1) / 2).clamp(0.0, 1.0);
-    final boxHeight = widget.height + (widget.expandOnZoom ? 70 * zoomT : 0);
+    final boxHeight = widget.height;
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+      child: Container(
         height: boxHeight,
         width: double.infinity,
         decoration: BoxDecoration(

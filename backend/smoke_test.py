@@ -288,7 +288,7 @@ def main() -> int:
             return msg["result"]
 
     ping = call("ping")
-    assert ping["app_version"] == "0.9", ping
+    assert ping["app_version"] == "0.9.1", ping
     assert ping["engine_version"] == "1.8.1", ping
     assert ping["model_version"] == "v10", ping
     print("ping ok:", ping["app_version"], ping["engine_version"], ping["model_version"])

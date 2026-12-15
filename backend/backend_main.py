@@ -660,7 +660,7 @@ class Backend:
 
     # LocalSend: send a file (or one PDF page) to a LAN device
     def cmd_localsend_discover(self, p: dict) -> dict:
-        return {"devices": localsend.discover(float(p.get("timeout") or 3.5))}
+        return {"devices": localsend.discover(float(p.get("timeout") or 6.0))}
 
     cmd_localsend_discover._async = True  # type: ignore[attr-defined]
 

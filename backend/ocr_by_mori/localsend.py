@@ -122,21 +122,179 @@ def _device_from(info: dict, ip: str) -> dict | None:
 
 
 # -------------------------------------------------------------- discovery
-def _local_ipv4s() -> list[str]:
-    ips: set[str] = set()
+def _is_private_ipv4(ip: str) -> bool:
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        a, b = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    return (
+        a == 10
+        or (a == 172 and 16 <= b <= 31)
+        or (a == 192 and b == 168)
+        or (a == 100 and 64 <= b <= 127)  # CGNAT / Tailscale
+    )
+
+
+def _windows_interfaces() -> list[dict]:
+    """All IPv4 interfaces via SIO_GET_INTERFACE_LIST, with the
+    point-to-point flag that marks most VPN/TUN adapters. Empty
+    list on non-Windows or any failure (caller falls back)."""
+    if os.name != "nt":
+        return []
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            # 64 INTERFACE_INFO entries x 76 bytes.
+            raw = sock.ioctl(socket.SIO_GET_INTERFACE_LIST, b"\0" * (76 * 64))
+        finally:
+            sock.close()
+    except (OSError, AttributeError):
+        return []
+    out = []
+    for off in range(0, len(raw) - 75, 76):
+        flags = struct.unpack_from("<I", raw, off)[0]
+        ip = socket.inet_ntoa(raw[off + 8 : off + 12])
+        if not flags & 0x1:  # IFF_UP
+            continue
+        out.append(
+            {
+                "ip": ip,
+                "loopback": bool(flags & 0x4),
+                "point_to_point": bool(flags & 0x8),
+            }
+        )
+    return out
+
+
+def _route_ipv4() -> str | None:
+    """IP of the default route — the VPN adapter when a VPN is on,
+    which is exactly why discovery must not rely on it alone."""
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))
-        ips.add(s.getsockname()[0])
+        ip = s.getsockname()[0]
         s.close()
+        return ip
     except OSError:
-        pass
+        return None
+
+
+def _lan_interfaces() -> list[dict]:
+    """LAN interfaces to discover/send on, best first.
+
+    v0.9 used only the default-route IP, so with a VPN on it scanned
+    the VPN subnet and never found the phone. Now every private
+    interface is enumerated and point-to-point (VPN/TUN) adapters
+    are dropped when a real LAN interface exists.
+    """
+    ifaces = _windows_interfaces()
+    if not ifaces:
+        seen: dict[str, dict] = {}
+        route = _route_ipv4()
+        if route:
+            seen[route] = {"ip": route, "loopback": False,
+                           "point_to_point": False}
+        try:
+            for info in socket.getaddrinfo(
+                socket.gethostname(), None, socket.AF_INET
+            ):
+                ip = info[4][0]
+                seen.setdefault(
+                    ip, {"ip": ip, "loopback": False,
+                         "point_to_point": False}
+                )
+        except OSError:
+            pass
+        ifaces = list(seen.values())
+    cand = [
+        i for i in ifaces
+        if not i["loopback"]
+        and not i["ip"].startswith(("127.", "169.254.", "0."))
+        and _is_private_ipv4(i["ip"])
+    ]
+    lan = [i for i in cand if not i["point_to_point"]]
+    if lan:
+        cand = lan
+    if not cand:  # no private interface: fall back to whatever exists
+        cand = [
+            i for i in ifaces
+            if not i["loopback"] and not i["ip"].startswith("127.")
+        ]
+
+    def rank(i: dict) -> int:
+        ip = i["ip"]
+        if ip.startswith("192.168."):
+            return 0
+        if ip.startswith("10."):
+            return 1
+        if ip.startswith("172."):
+            return 2
+        return 3
+
+    cand.sort(key=lambda i: (rank(i), i["ip"]))
+    route = _route_ipv4()
+    if route:  # default-route LAN first (share URL / receiver IP)
+        cand.sort(key=lambda i: i["ip"] != route)
+    # Dedupe, keep order.
+    seen_ips: set[str] = set()
+    out = []
+    for i in cand:
+        if i["ip"] not in seen_ips:
+            seen_ips.add(i["ip"])
+            out.append(i)
+    return out
+
+
+def _local_ipv4s() -> list[str]:
+    return [i["ip"] for i in _lan_interfaces()]
+
+
+def _multicast_socket(ips: list[str]) -> socket.socket | None:
+    """UDP socket joined to the discovery group on EVERY LAN
+    interface (joining only the default route misses the LAN when
+    a VPN owns the route)."""
     try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM,
+                             socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", PORT))
     except OSError:
-        pass
-    return [ip for ip in ips if not ip.startswith("127.")]
+        return None
+    joined = False
+    for ip in ips or ["0.0.0.0"]:
+        try:
+            mreq = struct.pack(
+                "4s4s",
+                socket.inet_aton(MULTICAST_GROUP),
+                socket.inet_aton(ip),
+            )
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            joined = True
+        except OSError:
+            continue
+    if not joined:
+        sock.close()
+        return None
+    return sock
+
+
+def _send_announce(sock: socket.socket, ips: list[str]) -> None:
+    """Announce out of every LAN interface, not just the route."""
+    announce = json.dumps(own_info(announce=True)).encode()
+    for ip in ips or [None]:
+        try:
+            if ip:
+                sock.setsockopt(
+                    socket.IPPROTO_IP,
+                    socket.IP_MULTICAST_IF,
+                    socket.inet_aton(ip),
+                )
+            sock.sendto(announce, (MULTICAST_GROUP, PORT))
+        except OSError:
+            continue
 
 
 class _RegisterHandler(BaseHTTPRequestHandler):
@@ -169,15 +327,19 @@ class _RegisterHandler(BaseHTTPRequestHandler):
 
 
 def _scan_subnet(found: dict[str, dict], lock: threading.Lock, deadline: float) -> None:
-    """POST /register to every host on the local /24(s). Bounded:
-    short timeout, parallel, private IPv4 only."""
+    """POST /register to every host on each LAN /24. Bounded:
+    parallel, private IPv4 only. Scanning every LAN interface (not
+    just the default route) is what makes discovery work with a
+    VPN on."""
+    own = _local_ipv4s()
     targets: list[str] = []
-    for ip in _local_ipv4s():
+    for ip in own:
         parts = ip.split(".")
         if len(parts) != 4:
             continue
         base = ".".join(parts[:3])
-        targets += [f"{base}.{n}" for n in range(1, 255) if f"{base}.{n}" != ip]
+        targets += [f"{base}.{n}" for n in range(1, 255)]
+    targets = [t for t in dict.fromkeys(targets) if t not in own]
     if not targets:
         return
     payload = json.dumps(own_info()).encode()
@@ -186,8 +348,10 @@ def _scan_subnet(found: dict[str, dict], lock: threading.Lock, deadline: float) 
         if time.time() > deadline:
             return
         for protocol in ("https", "http"):
+            if time.time() > deadline:
+                return
             try:
-                conn = _connect(ip, PORT, protocol, timeout=0.45)
+                conn = _connect(ip, PORT, protocol, timeout=1.1)
                 conn.request(
                     "POST",
                     "/api/localsend/v2/register",
@@ -199,7 +363,9 @@ def _scan_subnet(found: dict[str, dict], lock: threading.Lock, deadline: float) 
                 conn.close()
                 if resp.status == 200:
                     info = json.loads(raw or b"{}")
-                    info.setdefault("protocol", protocol)
+                    # The protocol that just answered is proven;
+                    # the reported one may be wrong (v0.9 send bug).
+                    info["protocol"] = protocol
                     dev = _device_from(info, ip)
                     if dev:
                         with lock:
@@ -208,15 +374,16 @@ def _scan_subnet(found: dict[str, dict], lock: threading.Lock, deadline: float) 
             except Exception:
                 continue
 
-    with ThreadPoolExecutor(max_workers=64) as pool:
+    with ThreadPoolExecutor(max_workers=192) as pool:
         list(pool.map(probe, targets))
 
 
-def discover(timeout: float = 3.5) -> list[dict]:
+def discover(timeout: float = 6.0) -> list[dict]:
     """Find LocalSend devices on the LAN. Returns [] when none."""
     found: dict[str, dict] = {}
     lock = threading.Lock()
     deadline = time.time() + max(timeout, 0.5)
+    ips = _local_ipv4s()
 
     # HTTP register server (devices answer our announce here).
     server = None
@@ -239,34 +406,25 @@ def discover(timeout: float = 3.5) -> list[dict]:
     )
     scan.start()
 
-    sock = None
+    sock = _multicast_socket(ips)
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("", PORT))
-        mreq = struct.pack(
-            "4sl", socket.inet_aton(MULTICAST_GROUP), socket.INADDR_ANY
-        )
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
-        announce = json.dumps(own_info(announce=True)).encode()
-        for _ in range(2):
-            sock.sendto(announce, (MULTICAST_GROUP, PORT))
-            time.sleep(0.15)
-        while time.time() < deadline:
-            sock.settimeout(max(0.05, deadline - time.time()))
-            try:
-                data, addr = sock.recvfrom(65535)
-            except (socket.timeout, OSError):
-                break
-            try:
-                dev = _device_from(json.loads(data), addr[0])
-            except Exception:
-                dev = None
-            if dev:
-                with lock:
-                    found.setdefault(dev["ip"], dev)
-    except OSError:
-        pass
+        if sock is not None:
+            for _ in range(3):
+                _send_announce(sock, ips)
+                time.sleep(0.2)
+            while time.time() < deadline:
+                sock.settimeout(max(0.05, deadline - time.time()))
+                try:
+                    data, addr = sock.recvfrom(65535)
+                except (socket.timeout, OSError):
+                    break
+                try:
+                    dev = _device_from(json.loads(data), addr[0])
+                except Exception:
+                    dev = None
+                if dev:
+                    with lock:
+                        found.setdefault(dev["ip"], dev)
     finally:
         if sock is not None:
             sock.close()
@@ -348,8 +506,11 @@ def _prepare_and_upload_many(
     path = "/api/localsend/v2/prepare-upload"
     if pin:
         path += "?pin=" + urllib.parse.quote(pin)
-    conn = _connect(ip, port, protocol, timeout=60)
+    conn = _connect(ip, port, protocol, timeout=8)
     try:
+        conn.connect()  # fast fail -> protocol fallback stays quick
+        if conn.sock is not None:
+            conn.sock.settimeout(60)  # receiver may ask its user first
         conn.request(
             "POST", path, body=body, headers={"Content-Type": "application/json"}
         )
@@ -384,8 +545,11 @@ def _prepare_and_upload_many(
         query = urllib.parse.urlencode(
             {"sessionId": session_id, "fileId": file_id, "token": token}
         )
-        conn = _connect(ip, port, protocol, timeout=60)
+        conn = _connect(ip, port, protocol, timeout=8)
         try:
+            conn.connect()
+            if conn.sock is not None:
+                conn.sock.settimeout(60)
             conn.putrequest("POST", f"/api/localsend/v2/upload?{query}")
             conn.putheader("Content-Type", "application/octet-stream")
             conn.putheader("Content-Length", str(size))
@@ -410,7 +574,14 @@ def _prepare_and_upload_many(
 
 
 def _send_items(ip, port, protocol, items, pin, progress_cb) -> dict:
-    protocols = [protocol] if protocol in ("https", "http") else ["https", "http"]
+    # Reported protocol first, then the other: discovery can report
+    # https for an http-only peer (or vice versa) and v0.9 then
+    # failed with «وصل نشد» without ever trying the second one.
+    protocols = (
+        [protocol, "http" if protocol == "https" else "https"]
+        if protocol in ("https", "http")
+        else ["https", "http"]
+    )
     last_exc: Exception | None = None
     for proto in protocols:
         try:
@@ -430,7 +601,7 @@ def _send_items(ip, port, protocol, items, pin, progress_cb) -> dict:
     raise LocalSendError(
         "unreachable",
         "به دستگاه مقصد وصل نشد؛ مطمئن شوید برنامه روی آن باز است "
-        "و هر دو روی یک شبکه‌اند.",
+        f"و هر دو روی یک شبکه‌اند. ({last_exc})",
     ) from last_exc
 
 
@@ -692,7 +863,7 @@ def _unique_path(folder: Path, name: str) -> Path:
 
 
 class _ReceiverHandler(BaseHTTPRequestHandler):
-    server_version = "OCRByMori/0.9"
+    server_version = "OCRByMori/0.9.1"
 
     def log_message(self, *_args):
         pass
@@ -861,57 +1032,56 @@ class _ReceiverHandler(BaseHTTPRequestHandler):
 
 def _announce_loop(state: dict) -> None:
     """Listen for discovery announces and answer by registering with
-    the announcer, so senders see this device with its fixed alias."""
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("", PORT))
-        mreq = struct.pack(
-            "4sl", socket.inet_aton(MULTICAST_GROUP), socket.INADDR_ANY
-        )
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
-    except OSError:
-        return
-    sock.settimeout(1.0)
-    # Announce ourselves once so already-open senders notice us.
-    try:
-        sock.sendto(
-            json.dumps(own_info(announce=True)).encode(),
-            (MULTICAST_GROUP, PORT),
-        )
-    except OSError:
-        pass
+    the announcer, so senders see this device with its fixed alias.
+    Joins/announces on every LAN interface and re-joins every 30 s,
+    so toggling a VPN does not require reopening the app."""
     while not state["stop"].is_set():
+        ips = _local_ipv4s()
+        sock = _multicast_socket(ips)
+        if sock is None:
+            state["stop"].wait(5)
+            continue
+        sock.settimeout(1.0)
+        _send_announce(sock, ips)
+        rejoin_at = time.time() + 30
         try:
-            data, addr = sock.recvfrom(65535)
-        except (socket.timeout, OSError):
-            continue
-        try:
-            info = json.loads(data)
-        except Exception:
-            continue
-        if not isinstance(info, dict) or info.get("fingerprint") == _fingerprint():
-            continue
-        if not info.get("announce"):
-            continue
-        # Answer: POST /register to the announcer with our info.
-        port = int(info.get("port") or PORT)
-        protocol = str(info.get("protocol") or "http")
-        payload = json.dumps(own_info()).encode()
-        for proto in ([protocol] if protocol in ("http", "https") else ["http"]):
-            try:
-                conn = _connect(addr[0], port, proto, timeout=3)
-                conn.request(
-                    "POST", "/api/localsend/v2/register", body=payload,
-                    headers={"Content-Type": "application/json"},
+            while not state["stop"].is_set() and time.time() < rejoin_at:
+                try:
+                    data, addr = sock.recvfrom(65535)
+                except (socket.timeout, OSError):
+                    continue
+                try:
+                    info = json.loads(data)
+                except Exception:
+                    continue
+                if not isinstance(info, dict) or info.get("fingerprint") == _fingerprint():
+                    continue
+                if not info.get("announce"):
+                    continue
+                # Answer: POST /register to the announcer with our info.
+                port = int(info.get("port") or PORT)
+                protocol = str(info.get("protocol") or "http")
+                payload = json.dumps(own_info()).encode()
+                protocols = (
+                    [protocol, "http" if protocol == "https" else "https"]
+                    if protocol in ("http", "https")
+                    else ["http", "https"]
                 )
-                resp = conn.getresponse()
-                resp.read()
-                conn.close()
-                break
-            except Exception:
-                continue
-    sock.close()
+                for proto in protocols:
+                    try:
+                        conn = _connect(addr[0], port, proto, timeout=3)
+                        conn.request(
+                            "POST", "/api/localsend/v2/register", body=payload,
+                            headers={"Content-Type": "application/json"},
+                        )
+                        resp = conn.getresponse()
+                        resp.read()
+                        conn.close()
+                        break
+                    except Exception:
+                        continue
+        finally:
+            sock.close()
 
 
 def start_receiver(ask_cb, progress_cb=None, done_cb=None,

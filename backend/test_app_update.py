@@ -132,16 +132,19 @@ def main() -> None:
         backend_pid=222,
     )
     text = script.read_text(encoding="utf-8")
+    assert script.name == "apply-update.bat", script
+    assert b"\r\n" in script.read_bytes()
     for needle in [
-        "Wait-Process",
+        "updater started",
+        "tasklist",
         "111",
         "222",
         ".backup",
         ".incoming",
-        "Rename-Item",
-        "Start-Process",
+        "robocopy",
+        "move",
         "OCR by Mori.exe",
-        "Remove-Item -LiteralPath $staging",
+        'rmdir /s /q "%STAGING%"',
     ]:
         assert needle in text, needle
     print("updater script ok:", script)

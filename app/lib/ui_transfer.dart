@@ -29,6 +29,7 @@ class _TransferDialogState extends State<_TransferDialog> {
   double? _receivePercent;
   String _message = '';
   String? _lastReceived;
+  final _manualIpController = TextEditingController();
   StreamSubscription<BackendEvent>? _sub;
 
   @override
@@ -41,6 +42,7 @@ class _TransferDialogState extends State<_TransferDialog> {
   @override
   void dispose() {
     _sub?.cancel();
+    _manualIpController.dispose();
     super.dispose();
   }
 
@@ -132,6 +134,24 @@ class _TransferDialogState extends State<_TransferDialog> {
         });
       }
     }
+  }
+
+  /// Fallback when discovery finds nothing (VPN/firewall): send
+  /// straight to a typed IP. Protocol '' lets the backend try
+  /// https then http.
+  Future<void> _sendToManualIp() async {
+    final ip = _manualIpController.text.trim();
+    final parts = ip.split('.');
+    final valid = parts.length == 4 &&
+        parts.every((x) {
+          final n = int.tryParse(x);
+          return n != null && n >= 0 && n <= 255;
+        });
+    if (!valid) {
+      setState(() => _message = tr('invalidIp'));
+      return;
+    }
+    await _sendTo({'ip': ip, 'port': 53317, 'protocol': ''});
   }
 
   Future<void> _editName() async {
@@ -372,6 +392,42 @@ class _TransferDialogState extends State<_TransferDialog> {
                               ],
                             ),
                           ),
+                        const SizedBox(height: 14),
+                        Text(
+                          tr('manualIpHint'),
+                          style: TextStyle(color: t.textMuted),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: TextField(
+                                  controller: _manualIpController,
+                                  keyboardType: TextInputType.number,
+                                  style: TextStyle(color: t.textPrimary),
+                                  decoration: InputDecoration(
+                                    hintText: tr('manualIpPlaceholder'),
+                                    isDense: true,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  onSubmitted: (_) =>
+                                      unawaited(_sendToManualIp()),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            _BlueButton(
+                              label: tr('sendTo'),
+                              onTap: _files.isEmpty || _sending
+                                  ? null
+                                  : () => unawaited(_sendToManualIp()),
+                            ),
+                          ],
+                        ),
                         if (_sendPercent != null) ...[
                           const SizedBox(height: 14),
                           LinearProgressIndicator(
@@ -435,6 +491,21 @@ class _TransferDialogState extends State<_TransferDialog> {
                                   ),
                                 ],
                               ),
+                              if ((_status['ips'] as List?)?.isNotEmpty ==
+                                  true) ...[
+                                const SizedBox(height: 6),
+                                Directionality(
+                                  textDirection: TextDirection.ltr,
+                                  child: Text(
+                                    tr('yourIp', {
+                                      'ip': (_status['ips'] as List).join('  '),
+                                    }),
+                                    style: const TextStyle(
+                                      color: Color(0xFF166534),
+                                    ),
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 8),
                               Text(
                                 tr('askBeforeReceive'),
