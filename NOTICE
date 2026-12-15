@@ -1,0 +1,25 @@
+OCR by Mori
+Copyright (c) 2026 Morteza Yaghoubi (Mori). All rights reserved.
+See the LICENSE file for the terms covering this software.
+
+This product includes third-party software components, each under its
+own license:
+
+- Ketab OCR (OCR engine and models), by the Ketab OCR project
+  (https://github.com/iw4p/ketab-ocr), licensed under the
+  Apache License, Version 2.0.
+- Flutter (UI framework), by Google, licensed under the
+  BSD 3-Clause License.
+- Python (backend runtime), by the Python Software Foundation,
+  licensed under the Python Software Foundation License.
+- PyInstaller (backend packaging), licensed under the GNU General
+  Public License with the PyInstaller bootloader exception, which
+  permits distributing the packaged application.
+- watchdog (folder watching), licensed under the Apache License,
+  Version 2.0.
+- SQLite (search index), released into the public domain.
+- Vazirmatn font, licensed under the SIL Open Font License 1.1.
+- Archivo Black font, licensed under the SIL Open Font License 1.1.
+
+The full text of the Apache License, Version 2.0 is available at
+https://www.apache.org/licenses/LICENSE-2.0
