@@ -41,7 +41,7 @@ from ocr_by_mori import APP_VERSION, ENGINE_VERSION, MODEL_VERSION, REPO, SUPPOR
 from ocr_by_mori import archive as archive_store
 from ocr_by_mori import app_update, engine, engine_update, localsend, updater
 from ocr_by_mori.indexer import Indexer
-from ocr_by_mori.paths import load_settings, save_settings
+from ocr_by_mori.paths import app_data_dir, load_settings, save_settings
 from ocr_by_mori.search_index import SearchIndex, sha1_of
 
 FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
@@ -135,19 +135,47 @@ def open_pdf_at_page(path: str, page: int) -> None:
 
 
 # ------------------------------------------------------------ page preview
-PREVIEW_WIDTH = 1400  # wide enough to zoom into the preview
+PREVIEW_WIDTH = 1000  # fast first paint; UI upgrades on zoom
+PREVIEW_WIDTH_HI = 1600
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 
-def _jpeg_base64(image) -> str:
+def _jpeg_bytes(image, quality: int = 65) -> bytes:
     buf = io.BytesIO()
-    image.convert("RGB").save(buf, format="JPEG", quality=72)
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+    image.convert("RGB").save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
 
 
-def render_page_preview(path: str, page: int) -> dict:
+# One open PdfDocument kept between previews: reopening a large
+# binder PDF for every page was most of the spinner time.
+_preview_doc = {"key": None, "doc": None}
+
+
+def _cached_pdf(path: str, mtime: float):
+    import pypdfium2 as pdfium
+
+    key = (path, mtime)
+    if _preview_doc["key"] != key:
+        if _preview_doc["doc"] is not None:
+            try:
+                _preview_doc["doc"].close()
+            except Exception:
+                pass
+        _preview_doc["doc"] = pdfium.PdfDocument(path)
+        _preview_doc["key"] = key
+    return _preview_doc["doc"]
+
+
+def _disk_cache_file(path: str, page: int, mtime: float, width: int):
+    import hashlib
+
+    digest = hashlib.sha1(f"{path}|{mtime}|{page}|{width}".encode()).hexdigest()
+    return app_data_dir() / "preview_cache" / f"{digest}.jpg"
+
+
+def render_page_preview(path: str, page: int, width_req: int = PREVIEW_WIDTH) -> dict:
     """JPEG preview of one PDF page (or the image file itself),
-    ~1400px wide (zoomable preview), base64. Errors come back as {"error": ...} so the
+    ~width px wide, base64. Errors come back as {"error": ...} so the
     UI can silently hide the preview instead of failing."""
     try:
         src = Path(path)
@@ -155,10 +183,8 @@ def render_page_preview(path: str, page: int) -> dict:
             return {"error": "file not found"}
         suffix = src.suffix.lower()
         if suffix == ".pdf":
-            import pypdfium2 as pdfium
-
-            doc = pdfium.PdfDocument(str(src))
-            try:
+            doc = _cached_pdf(str(src), src.stat().st_mtime)
+            if True:
                 pages = len(doc)
                 if pages == 0:
                     return {"error": "empty pdf"}
@@ -166,7 +192,7 @@ def render_page_preview(path: str, page: int) -> dict:
                 pg = doc[page - 1]
                 try:
                     width, _height = pg.get_size()
-                    scale = PREVIEW_WIDTH / width if width else 1.0
+                    scale = width_req / width if width else 1.0
                     bitmap = pg.render(scale=scale)
                     try:
                         image = bitmap.to_pil()
@@ -174,10 +200,11 @@ def render_page_preview(path: str, page: int) -> dict:
                         bitmap.close()
                 finally:
                     pg.close()
-            finally:
-                doc.close()
+            quality = 65 if width_req <= 1000 else 78
             return {
-                "image_base64": _jpeg_base64(image),
+                "image_base64": base64.b64encode(
+                    _jpeg_bytes(image, quality)
+                ).decode("ascii"),
                 "page": page,
                 "pages": pages,
             }
@@ -186,9 +213,11 @@ def render_page_preview(path: str, page: int) -> dict:
 
             with Image.open(src) as image:
                 image = image.convert("RGB")
-                image.thumbnail((PREVIEW_WIDTH, PREVIEW_WIDTH * 4))
+                image.thumbnail((width_req, width_req * 4))
                 return {
-                    "image_base64": _jpeg_base64(image),
+                    "image_base64": base64.b64encode(
+                        _jpeg_bytes(image, 65 if width_req <= 1000 else 78)
+                    ).decode("ascii"),
                     "page": 1,
                     "pages": 1,
                 }
@@ -228,6 +257,28 @@ class Backend:
                 "index_event", {"kind": k, **(p or {})}
             ),
         )
+        # File-transfer receiver (v0.9): listen on the LAN while the
+        # app is open; incoming requests ask the user first.
+        self._transfer_pending: dict = {}
+        self._transfer_lock = threading.Lock()
+        try:
+            self._transfer_status = localsend.start_receiver(
+                ask_cb=self._transfer_ask,
+                progress_cb=lambda r, t, name: self.emit(
+                    "transfer_receive_progress",
+                    {"received": r, "total": t, "fileName": name,
+                     "percent": round(r * 100 / t, 1) if t else 100},
+                ),
+                done_cb=lambda info: self.emit("transfer_received", info),
+                default_dir=self._transfer_default_dir(),
+            )
+        except OSError as exc:
+            # Port taken (LocalSend app running here): sending still
+            # works, receiving reports unavailable in the UI.
+            self._transfer_status = {
+                "listening": False, "alias": localsend.get_alias(),
+                "error": str(exc),
+            }
 
     # ------------------------------------------------------------ io
     def send(self, obj: dict) -> None:
@@ -252,7 +303,7 @@ class Backend:
         frac = 0.0
         if idx.current_pages > 0:
             frac = min(idx.current_page / idx.current_pages, 1.0)
-        percent = int(round((done + frac) * 100 / total)) if total else 100
+        percent = round((done + frac) * 100 / total, 1) if total else 100
         return {
             "done": done,
             "total": total,
@@ -343,6 +394,9 @@ class Backend:
             "last_selected_path",
             "last_selected_page",
             "localsend_alias",
+            "transfer_save_dir",
+            "transfer_save_asked",
+            "last_seen_version",
             "engine_models_version",
         ):
             if key in patch:
@@ -449,7 +503,9 @@ class Backend:
             mtime = Path(path).stat().st_mtime
         except Exception:
             mtime = 0.0
-        key = (path, page, mtime)
+        width = int(p.get("width") or PREVIEW_WIDTH)
+        width = PREVIEW_WIDTH_HI if width > 1200 else PREVIEW_WIDTH
+        key = (path, page, mtime, width)
         # Serialize renders: pdfium is not thread-safe and concurrent
         # preview threads hung forever (spinner on reopen, v0.8).
         # The lock also guards the cache; renders are ~100ms each.
@@ -458,8 +514,25 @@ class Backend:
             if hit is not None:
                 self._preview_cache.move_to_end(key)
                 return hit
-            with engine.PDFIUM_LOCK:
-                result = render_page_preview(path, page)
+            cache_file = _disk_cache_file(path, page, mtime, width)
+            if cache_file.is_file():
+                result = {
+                    "image_base64": base64.b64encode(
+                        cache_file.read_bytes()
+                    ).decode("ascii"),
+                    "page": page,
+                }
+            else:
+                with engine.PDFIUM_LOCK:
+                    result = render_page_preview(path, page, width)
+                if "image_base64" in result:
+                    try:
+                        cache_file.parent.mkdir(parents=True, exist_ok=True)
+                        cache_file.write_bytes(
+                            base64.b64decode(result["image_base64"])
+                        )
+                    except Exception:
+                        pass
             if "image_base64" in result:
                 self._preview_cache[key] = result
                 while len(self._preview_cache) > 24:
@@ -632,6 +705,86 @@ class Backend:
 
     def cmd_share_stop(self, _p: dict) -> dict:
         return {"stopped": localsend.stop_share()}
+
+    # ---- file transfer page (v0.9) ----
+    def _transfer_default_dir(self) -> str:
+        saved = (self.settings.get("transfer_save_dir") or "").strip()
+        if saved:
+            return saved
+        return str(Path.home() / "Downloads" / "OCR by Mori")
+
+    def _transfer_ask(self, sender: dict, files: list) -> dict:
+        """Block the receiver HTTP thread until the UI decides."""
+        import uuid as _uuid
+
+        request_id = _uuid.uuid4().hex
+        event = threading.Event()
+        with self._transfer_lock:
+            self._transfer_pending[request_id] = {
+                "event": event, "decision": None,
+            }
+        self.emit(
+            "transfer_request",
+            {
+                "request_id": request_id,
+                "sender": sender,
+                "files": files,
+                "save_dir": self._transfer_default_dir(),
+                "ask_save_dir": not self.settings.get("transfer_save_asked"),
+            },
+        )
+        # Generous wait: the user may be away from the keyboard.
+        event.wait(timeout=300)
+        with self._transfer_lock:
+            entry = self._transfer_pending.pop(request_id, {})
+        return entry.get("decision") or {"accept": False}
+
+    def cmd_transfer_status(self, _p: dict) -> dict:
+        status = dict(getattr(self, "_transfer_status", {}) or {})
+        status.update(localsend.receiver_status())
+        status["save_dir"] = self._transfer_default_dir()
+        status["ask_save_dir"] = not self.settings.get("transfer_save_asked")
+        return status
+
+    def cmd_transfer_decide(self, p: dict) -> dict:
+        request_id = p.get("request_id") or ""
+        decision = {
+            "accept": bool(p.get("accept")),
+            "save_dir": (p.get("save_dir") or "").strip()
+            or self._transfer_default_dir(),
+        }
+        if decision["accept"] and p.get("remember"):
+            self.settings["transfer_save_dir"] = decision["save_dir"]
+            self.settings["transfer_save_asked"] = True
+            save_settings(self.settings)
+        with self._transfer_lock:
+            entry = self._transfer_pending.get(request_id)
+            if entry:
+                entry["decision"] = decision
+                entry["event"].set()
+        return {"decided": bool(entry)}
+
+    def cmd_transfer_send_files(self, p: dict) -> dict:
+        def progress(sent: int, total: int) -> None:
+            self.emit(
+                "transfer_send_progress",
+                {"sent": sent, "total": total,
+                 "percent": round(sent * 100 / total, 1) if total else 100},
+            )
+
+        try:
+            return localsend.send_files(
+                ip=p["ip"],
+                port=int(p.get("port") or localsend.PORT),
+                protocol=p.get("protocol") or "",
+                paths=p.get("paths") or [],
+                pin=p.get("pin") or None,
+                progress_cb=progress,
+            )
+        except localsend.LocalSendError as exc:
+            return {"sent": False, "error_code": exc.code, "error": exc.message}
+
+    cmd_transfer_send_files._async = True  # type: ignore[attr-defined]
 
     # opening things
     def cmd_open_path(self, p: dict) -> dict:

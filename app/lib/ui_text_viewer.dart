@@ -117,9 +117,44 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   // FutureBuilder drop back to waiting, unmounting the preview and
   // resetting its zoom state on any parent rebuild.
   final _previewFutures = <int, Future<Uint8List?>>{};
+  // Neighbor previews wait until the target page is shown, so the
+  // serialized backend renders the page Mori asked for first
+  // instead of every page built while seeking to it.
+  final _targetShown = Completer<void>();
+  final _hiRes = <int, Uint8List>{};
+  final _hiResInFlight = <int>{};
+
+  void _upgradePreview(int page) {
+    if (_hiRes.containsKey(page) || !_hiResInFlight.add(page)) return;
+    widget.backend
+        .call('page_preview', {
+          'path': widget.filePath,
+          'page': page,
+          'width': 1600,
+        })
+        .timeout(const Duration(seconds: 20))
+        .then((r) {
+          final b64 = r['image_base64'] as String?;
+          if (b64 != null && b64.isNotEmpty && mounted) {
+            setState(() => _hiRes[page] = base64Decode(b64));
+          }
+        })
+        .catchError((_) {})
+        .whenComplete(() => _hiResInFlight.remove(page));
+  }
 
   Future<Uint8List?> _previewFor(int page) {
     return _previewFutures.putIfAbsent(page, () async {
+      if (page != widget.initialPage) {
+        await _targetShown.future;
+        final dist = (page - widget.initialPage).abs();
+        if (dist > 1) {
+          await Future<void>.delayed(
+            Duration(milliseconds: (dist * 120).clamp(0, 900)),
+          );
+        }
+        if (!mounted) return null;
+      }
       final key = '${widget.filePath}#$page';
       final cached = _previewCache[key];
       if (cached != null) return cached;
@@ -142,6 +177,9 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
       });
       // Failed: forget the future so the retry tap refetches.
       if (bytes == null) _previewFutures.remove(page);
+      if (page == widget.initialPage && !_targetShown.isCompleted) {
+        _targetShown.complete();
+      }
       return bytes;
     });
   }
@@ -210,7 +248,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
             ),
           );
         }
-        final bytes = snap.data;
+        final bytes = _hiRes[page] ?? snap.data;
         if (bytes == null) {
           // Failed/timed out: tap to retry instead of endless spinner.
           return GestureDetector(
@@ -231,8 +269,14 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
             bytes: bytes,
             page: page,
             height: _previewHeight,
-            onExpand: () => _showPreviewLarge(page, bytes),
-            onZoomChanged: _onPreviewZoom,
+            onExpand: () {
+              _upgradePreview(page);
+              _showPreviewLarge(page, bytes);
+            },
+            onZoomChanged: (scale) {
+              _onPreviewZoom(scale);
+              if (scale > 1.4) _upgradePreview(page);
+            },
           ),
         );
       },
@@ -244,6 +288,9 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     super.initState();
     _currentPage = widget.initialPage;
     _scrollController.addListener(_trackVisiblePage);
+    Future<void>.delayed(const Duration(seconds: 6), () {
+      if (!_targetShown.isCompleted) _targetShown.complete();
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _seekInitialPage(0));
   }
 
@@ -500,7 +547,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                     // Keep several pages built above/below so scrollbar
                     // drags (especially back up from the bottom) don't
                     // fight extent re-estimation of unbuilt items.
-                    scrollCacheExtent: const ScrollCacheExtent.pixels(4000),
+                    scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
                     // Gutter so text never sits under the thumb.
                     padding: const EdgeInsetsDirectional.only(end: 18),
                     itemCount: widget.pages.length,

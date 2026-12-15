@@ -222,11 +222,16 @@ def discover(timeout: float = 3.5) -> list[dict]:
     server = None
     _RegisterHandler.found = found
     _RegisterHandler.lock = lock
-    try:
-        server = ThreadingHTTPServer(("0.0.0.0", PORT), _RegisterHandler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-    except OSError:
-        server = None  # LocalSend app (or something) owns the port
+    if _receiver is not None:
+        # Our own receiver owns the port; let it collect register
+        # answers for this discovery instead of binding again.
+        _receiver["discover"] = (found, lock)
+    else:
+        try:
+            server = ThreadingHTTPServer(("0.0.0.0", PORT), _RegisterHandler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        except OSError:
+            server = None  # LocalSend app (or something) owns the port
 
     # Subnet scan in parallel with multicast listening.
     scan = threading.Thread(
@@ -266,6 +271,8 @@ def discover(timeout: float = 3.5) -> list[dict]:
         if sock is not None:
             sock.close()
         scan.join(timeout=max(0.0, deadline - time.time()) + 0.5)
+        if _receiver is not None:
+            _receiver.pop("discover", None)
         if server is not None:
             server.shutdown()
             server.server_close()
@@ -310,35 +317,38 @@ def extract_pdf_page(src: Path, page: int, dest_dir: Path | None = None) -> Path
     return dest
 
 
-def _prepare_and_upload(
+def _prepare_and_upload_many(
     ip: str,
     port: int,
     protocol: str,
-    send_path: Path,
-    display_name: str,
+    items: list[tuple[Path, str]],
     pin: str | None,
     progress_cb,
 ) -> None:
-    size = send_path.stat().st_size
-    file_id = uuid.uuid4().hex
-    file_type = mimetypes.guess_type(display_name)[0] or "application/octet-stream"
-    body = json.dumps(
-        {
-            "info": own_info(protocol=protocol),
-            "files": {
-                file_id: {
-                    "id": file_id,
-                    "fileName": display_name,
-                    "size": size,
-                    "fileType": file_type,
-                }
-            },
+    """items: [(path, display_name)]. One prepare, then each upload.
+    progress_cb(sent_total, grand_total)."""
+    metas = {}
+    ids = {}
+    grand = 0
+    for send_path, display_name in items:
+        size = send_path.stat().st_size
+        grand += size
+        file_id = uuid.uuid4().hex
+        ids[file_id] = (send_path, display_name, size)
+        metas[file_id] = {
+            "id": file_id,
+            "fileName": display_name,
+            "size": size,
+            "fileType": mimetypes.guess_type(display_name)[0]
+            or "application/octet-stream",
         }
+    body = json.dumps(
+        {"info": own_info(protocol=protocol), "files": metas}
     ).encode()
     path = "/api/localsend/v2/prepare-upload"
     if pin:
         path += "?pin=" + urllib.parse.quote(pin)
-    conn = _connect(ip, port, protocol, timeout=30)
+    conn = _connect(ip, port, protocol, timeout=60)
     try:
         conn.request(
             "POST", path, body=body, headers={"Content-Type": "application/json"}
@@ -362,37 +372,79 @@ def _prepare_and_upload(
     try:
         session = json.loads(raw or b"{}")
         session_id = session["sessionId"]
-        token = session["files"][file_id]
+        tokens = session["files"]
     except Exception as exc:
         raise LocalSendError("bad_response", "پاسخ دستگاه مقصد نامعتبر بود.") from exc
 
-    query = urllib.parse.urlencode(
-        {"sessionId": session_id, "fileId": file_id, "token": token}
-    )
-    conn = _connect(ip, port, protocol, timeout=60)
-    sent = 0
-    try:
-        conn.putrequest("POST", f"/api/localsend/v2/upload?{query}")
-        conn.putheader("Content-Type", "application/octet-stream")
-        conn.putheader("Content-Length", str(size))
-        conn.endheaders()
-        with open(send_path, "rb") as fh:
-            while True:
-                chunk = fh.read(_CHUNK)
-                if not chunk:
-                    break
-                conn.send(chunk)
-                sent += len(chunk)
-                if progress_cb:
-                    progress_cb(sent, size)
-        resp = conn.getresponse()
-        resp.read()
-    finally:
-        conn.close()
-    if resp.status != 200:
-        raise LocalSendError(
-            f"http_{resp.status}", f"ارسال ناموفق بود ({resp.status})."
+    sent_total = 0
+    for file_id, (send_path, display_name, size) in ids.items():
+        token = tokens.get(file_id)
+        if not token:
+            continue  # receiver accepted only some files
+        query = urllib.parse.urlencode(
+            {"sessionId": session_id, "fileId": file_id, "token": token}
         )
+        conn = _connect(ip, port, protocol, timeout=60)
+        try:
+            conn.putrequest("POST", f"/api/localsend/v2/upload?{query}")
+            conn.putheader("Content-Type", "application/octet-stream")
+            conn.putheader("Content-Length", str(size))
+            conn.endheaders()
+            with open(send_path, "rb") as fh:
+                while True:
+                    chunk = fh.read(_CHUNK)
+                    if not chunk:
+                        break
+                    conn.send(chunk)
+                    sent_total += len(chunk)
+                    if progress_cb:
+                        progress_cb(sent_total, grand)
+            resp = conn.getresponse()
+            resp.read()
+        finally:
+            conn.close()
+        if resp.status != 200:
+            raise LocalSendError(
+                f"http_{resp.status}", f"ارسال ناموفق بود ({resp.status})."
+            )
+
+
+def _send_items(ip, port, protocol, items, pin, progress_cb) -> dict:
+    protocols = [protocol] if protocol in ("https", "http") else ["https", "http"]
+    last_exc: Exception | None = None
+    for proto in protocols:
+        try:
+            _prepare_and_upload_many(
+                ip, int(port or PORT), proto, items, pin, progress_cb
+            )
+            return {
+                "sent": True,
+                "files": [name for _p, name in items],
+                "size": sum(p.stat().st_size for p, _n in items),
+            }
+        except LocalSendError:
+            raise
+        except (OSError, http.client.HTTPException) as exc:
+            last_exc = exc
+            continue
+    raise LocalSendError(
+        "unreachable",
+        "به دستگاه مقصد وصل نشد؛ مطمئن شوید برنامه روی آن باز است "
+        "و هر دو روی یک شبکه‌اند.",
+    ) from last_exc
+
+
+def send_files(ip, port, protocol, paths, pin=None, progress_cb=None) -> dict:
+    """Send several whole files in one session (transfer page)."""
+    items = []
+    for raw in paths or []:
+        src = Path(raw)
+        if not src.is_file():
+            raise LocalSendError("not_found", f"فایل پیدا نشد: {src.name}")
+        items.append((src, src.name))
+    if not items:
+        raise LocalSendError("no_files", "فایلی برای ارسال انتخاب نشده است.")
+    return _send_items(ip, port, protocol, items, pin, progress_cb)
 
 
 def send_file(
@@ -423,31 +475,16 @@ def send_file(
             ) from exc
         display_name = send_path.name
         tmp_dir = send_path.parent
-    protocols = [protocol] if protocol in ("https", "http") else ["https", "http"]
-    last_exc: Exception | None = None
     try:
-        for proto in protocols:
-            try:
-                _prepare_and_upload(
-                    ip, int(port or PORT), proto, send_path, display_name,
-                    pin, progress_cb,
-                )
-                return {
-                    "sent": True,
-                    "fileName": display_name,
-                    "size": send_path.stat().st_size,
-                    "page": int(page) if page else None,
-                }
-            except LocalSendError:
-                raise  # receiver answered; don't re-prompt via other protocol
-            except (OSError, http.client.HTTPException) as exc:
-                last_exc = exc
-                continue
-        raise LocalSendError(
-            "unreachable",
-            "به دستگاه مقصد وصل نشد؛ مطمئن شوید LocalSend روی آن باز است "
-            "و هر دو روی یک شبکه‌اند.",
-        ) from last_exc
+        result = _send_items(
+            ip, port, protocol, [(send_path, display_name)], pin, progress_cb
+        )
+        return {
+            "sent": True,
+            "fileName": display_name,
+            "size": send_path.stat().st_size,
+            "page": int(page) if page else None,
+        }
     finally:
         if tmp_dir is not None:
             try:
@@ -623,4 +660,297 @@ def start_share(
         "size": share_path.stat().st_size,
         "page": int(page) if page else None,
         "expires_in": int(ttl),
+    }
+
+
+# ---------------------------------------------------------------- receiving
+# Permanent receiver while the app is open (v0.9 transfer page): the
+# same LocalSend v2 protocol, so another OCR by Mori or the LocalSend
+# app on a phone/PC can send here. Every incoming request asks the
+# user first (ask_cb blocks the HTTP thread until the UI decides).
+_receiver_lock = threading.Lock()
+_receiver: dict | None = None
+
+
+def _safe_name(name: str) -> str:
+    name = Path(str(name or "file")).name.strip() or "file"
+    for ch in '<>:"/\\|?*':
+        name = name.replace(ch, "_")
+    return name[:180]
+
+
+def _unique_path(folder: Path, name: str) -> Path:
+    dest = folder / name
+    if not dest.exists():
+        return dest
+    stem, suffix = dest.stem, dest.suffix
+    for n in range(1, 1000):
+        cand = folder / f"{stem} ({n}){suffix}"
+        if not cand.exists():
+            return cand
+    return folder / f"{stem}-{secrets.token_hex(3)}{suffix}"
+
+
+class _ReceiverHandler(BaseHTTPRequestHandler):
+    server_version = "OCRByMori/0.9"
+
+    def log_message(self, *_args):
+        pass
+
+    def _json(self, code: int, obj: dict) -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            return json.loads(raw or b"{}")
+        except Exception:
+            return {}
+
+    def do_GET(self):  # noqa: N802
+        if urllib.parse.urlparse(self.path).path.endswith("/info"):
+            self._json(200, own_info())
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        state = self.server.state  # type: ignore[attr-defined]
+        if path.endswith("/register"):
+            info = self._read_json()
+            disc = state.get("discover")
+            if disc:
+                found, lock = disc
+                dev = _device_from(info, self.client_address[0])
+                if dev:
+                    with lock:
+                        found.setdefault(dev["ip"], dev)
+            self._json(200, own_info())
+            return
+        if path.endswith("/prepare-upload"):
+            self._prepare(state)
+            return
+        if path.endswith("/upload"):
+            self._upload(state, urllib.parse.parse_qs(parsed.query))
+            return
+        if path.endswith("/cancel"):
+            self._json(200, {})
+            return
+        self._json(404, {"error": "not found"})
+
+    def _prepare(self, state: dict) -> None:
+        body = self._read_json()
+        info = body.get("info") or {}
+        files_in = body.get("files") or {}
+        files = []
+        for fid, meta in files_in.items():
+            if not isinstance(meta, dict):
+                continue
+            files.append({
+                "id": str(meta.get("id") or fid),
+                "fileName": _safe_name(meta.get("fileName") or "file"),
+                "size": int(meta.get("size") or 0),
+                "fileType": str(meta.get("fileType") or ""),
+            })
+        if not files:
+            self._json(400, {"error": "no files"})
+            return
+        with state["lock"]:
+            if state["busy"]:
+                self._json(409, {"error": "busy"})
+                return
+            state["busy"] = True
+        try:
+            decision = state["ask_cb"](
+                {
+                    "alias": str(info.get("alias") or "دستگاه ناشناس"),
+                    "ip": self.client_address[0],
+                    "deviceType": str(info.get("deviceType") or ""),
+                },
+                files,
+            ) or {}
+        except Exception:
+            decision = {}
+        if not decision.get("accept"):
+            with state["lock"]:
+                state["busy"] = False
+            self._json(403, {"error": "declined"})
+            return
+        save_dir = Path(decision.get("save_dir") or state["default_dir"])
+        try:
+            save_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            with state["lock"]:
+                state["busy"] = False
+            self._json(500, {"error": "save folder unavailable"})
+            return
+        session_id = uuid.uuid4().hex
+        tokens = {}
+        session_files = {}
+        for f in files:
+            token = secrets.token_urlsafe(24)
+            tokens[f["id"]] = token
+            session_files[f["id"]] = {**f, "token": token, "done": False}
+        with state["lock"]:
+            state["sessions"][session_id] = {
+                "files": session_files,
+                "save_dir": str(save_dir),
+                "total": sum(f["size"] for f in files),
+                "received": 0,
+                "sender": str(info.get("alias") or ""),
+            }
+        self._json(200, {"sessionId": session_id, "files": tokens})
+
+    def _upload(self, state: dict, query: dict) -> None:
+        session_id = (query.get("sessionId") or [""])[0]
+        file_id = (query.get("fileId") or [""])[0]
+        token = (query.get("token") or [""])[0]
+        with state["lock"]:
+            session = state["sessions"].get(session_id)
+            meta = session["files"].get(file_id) if session else None
+            if not meta or meta["token"] != token or meta["done"]:
+                self._json(403, {"error": "invalid session"})
+                return
+            meta["done"] = True
+            save_dir = Path(session["save_dir"])
+        dest = _unique_path(save_dir, meta["fileName"])
+        remaining = int(self.headers.get("Content-Length") or meta["size"])
+        written = 0
+        try:
+            with open(dest, "wb") as fh:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(_CHUNK, remaining))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    written += len(chunk)
+                    remaining -= len(chunk)
+                    with state["lock"]:
+                        session["received"] += len(chunk)
+                        received, total = session["received"], session["total"]
+                    if state["progress_cb"]:
+                        state["progress_cb"](received, total, meta["fileName"])
+        except OSError as exc:
+            self._json(500, {"error": str(exc)})
+            self._finish(state, session_id)
+            return
+        if state["done_cb"]:
+            state["done_cb"]({
+                "fileName": dest.name,
+                "path": str(dest),
+                "size": written,
+                "sender": session["sender"],
+            })
+        self._json(200, {})
+        self._finish(state, session_id)
+
+    def _finish(self, state: dict, session_id: str) -> None:
+        with state["lock"]:
+            session = state["sessions"].get(session_id)
+            if session and all(f["done"] for f in session["files"].values()):
+                state["sessions"].pop(session_id, None)
+                state["busy"] = False
+
+
+def _announce_loop(state: dict) -> None:
+    """Listen for discovery announces and answer by registering with
+    the announcer, so senders see this device with its fixed alias."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("", PORT))
+        mreq = struct.pack(
+            "4sl", socket.inet_aton(MULTICAST_GROUP), socket.INADDR_ANY
+        )
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+    except OSError:
+        return
+    sock.settimeout(1.0)
+    # Announce ourselves once so already-open senders notice us.
+    try:
+        sock.sendto(
+            json.dumps(own_info(announce=True)).encode(),
+            (MULTICAST_GROUP, PORT),
+        )
+    except OSError:
+        pass
+    while not state["stop"].is_set():
+        try:
+            data, addr = sock.recvfrom(65535)
+        except (socket.timeout, OSError):
+            continue
+        try:
+            info = json.loads(data)
+        except Exception:
+            continue
+        if not isinstance(info, dict) or info.get("fingerprint") == _fingerprint():
+            continue
+        if not info.get("announce"):
+            continue
+        # Answer: POST /register to the announcer with our info.
+        port = int(info.get("port") or PORT)
+        protocol = str(info.get("protocol") or "http")
+        payload = json.dumps(own_info()).encode()
+        for proto in ([protocol] if protocol in ("http", "https") else ["http"]):
+            try:
+                conn = _connect(addr[0], port, proto, timeout=3)
+                conn.request(
+                    "POST", "/api/localsend/v2/register", body=payload,
+                    headers={"Content-Type": "application/json"},
+                )
+                resp = conn.getresponse()
+                resp.read()
+                conn.close()
+                break
+            except Exception:
+                continue
+    sock.close()
+
+
+def start_receiver(ask_cb, progress_cb=None, done_cb=None,
+                   default_dir: str | None = None) -> dict:
+    """Start the permanent receiver. Returns {listening, alias, ips}
+    or {listening: False, error} when the port is taken (e.g. the
+    LocalSend app itself is running on this PC)."""
+    global _receiver
+    with _receiver_lock:
+        if _receiver is not None:
+            return {"listening": True, "alias": get_alias(),
+                    "ips": _local_ipv4s(), "port": PORT}
+        if not default_dir:
+            default_dir = str(Path.home() / "Downloads" / "OCR by Mori")
+        state = {
+            "ask_cb": ask_cb,
+            "progress_cb": progress_cb,
+            "done_cb": done_cb,
+            "default_dir": default_dir,
+            "sessions": {},
+            "busy": False,
+            "lock": threading.Lock(),
+            "stop": threading.Event(),
+        }
+        server = ThreadingHTTPServer(("0.0.0.0", PORT), _ReceiverHandler)
+        server.daemon_threads = True
+        server.state = state  # type: ignore[attr-defined]
+        state["server"] = server
+        _receiver = state
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=_announce_loop, args=(state,), daemon=True).start()
+    return {"listening": True, "alias": get_alias(),
+            "ips": _local_ipv4s(), "port": PORT}
+
+
+def receiver_status() -> dict:
+    return {
+        "listening": _receiver is not None,
+        "alias": get_alias(),
+        "ips": _local_ipv4s(),
+        "port": PORT,
     }

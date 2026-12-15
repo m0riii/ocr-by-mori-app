@@ -82,6 +82,7 @@ class _OcrAppState extends State<OcrApp> {
       await _restoreSession();
       if (!mounted) return;
       setState(() => _ready = true);
+      unawaited(_maybeShowWhatsNew());
       final note = _ping['engine_note'];
       if (note is String && note.isNotEmpty) {
         setState(() => _statusText = note);
@@ -157,6 +158,17 @@ class _OcrAppState extends State<OcrApp> {
               ? tr('updateAvailableApp', {'v': fa(e.data['app_latest'])})
               : tr('updateAvailableEngine', {'v': fa(e.data['engine_latest'])});
         });
+      case 'transfer_request':
+        final ctx = _navKey.currentContext;
+        if (ctx != null) {
+          unawaited(_showTransferRequest(ctx, _backend, t, e.data));
+        }
+      case 'transfer_received':
+        setState(
+          () => _statusText = tr('receivedOk', {
+            'name': e.data['fileName'] ?? '',
+          }),
+        );
       case 'backend_dead':
         if (_ready) {
           setState(() => _statusText = tr('backendClosed'));
@@ -616,6 +628,11 @@ class _OcrAppState extends State<OcrApp> {
         children: [
           _logo(),
           const Spacer(),
+          _BlueButton(
+            label: '⇄ ${tr('transfer')}',
+            onTap: _openTransfer,
+          ),
+          const SizedBox(width: 10),
           _iconButton(
             _dark ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
             tooltip: _dark ? tr('lightTheme') : tr('darkTheme'),
@@ -882,8 +899,15 @@ class _OcrAppState extends State<OcrApp> {
     final total = (_indexStatus['total'] as num?)?.toInt() ?? 0;
     final paused = _indexStatus['paused'] == true;
     final percent =
-        (_indexStatus['percent'] as num?)?.toInt() ??
-        (total > 0 ? (done * 100 / total).round() : 0);
+        (_indexStatus['percent'] as num?)?.toDouble() ??
+        (total > 0 ? done * 100 / total : 0.0);
+    // One decimal so a big file visibly moves (0.4٪, 0.9٪…) instead
+    // of sitting on ۰٪ while the first pages are read.
+    final percentText = fa(
+      percent == percent.roundToDouble()
+          ? percent.toInt()
+          : percent.toStringAsFixed(1),
+    );
     final page = (_indexStatus['page'] as num?)?.toInt() ?? 0;
     final pages = (_indexStatus['pages'] as num?)?.toInt() ?? 0;
     final stage = '${_indexStatus['stage'] ?? ''}';
@@ -893,12 +917,12 @@ class _OcrAppState extends State<OcrApp> {
       label = tr('indexingPaused', {'done': fa(done), 'total': fa(total)});
     } else if (pages > 0) {
       label = tr('indexingDetail', {
-        'percent': fa(percent),
+        'percent': percentText,
         'page': fa(page),
         'pages': fa(pages),
       });
     } else {
-      label = tr('indexingPercent', {'percent': fa(percent)});
+      label = tr('indexingPercent', {'percent': percentText});
     }
     final detail = [
       if (stage.isNotEmpty) _stageText(stage),
@@ -912,6 +936,17 @@ class _OcrAppState extends State<OcrApp> {
           label: paused ? tr('resume') : tr('pause'),
           onTap: () => unawaited(_togglePause()),
         ),
+        if (!paused) ...[
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: t.accent,
+            ),
+          ),
+        ],
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -927,7 +962,7 @@ class _OcrAppState extends State<OcrApp> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: LinearProgressIndicator(
-                  value: percent / 100,
+                  value: (percent / 100).clamp(0.0, 1.0),
                   minHeight: 6,
                   backgroundColor: t.fieldBg,
                   color: t.accent,
@@ -1322,6 +1357,58 @@ class _OcrAppState extends State<OcrApp> {
       _appUpdateVersion = appVersion;
       _engineUpdateVersion = engineVersion;
     });
+  }
+
+
+  void _openTransfer() {
+    final ctx = _navKey.currentContext;
+    if (ctx == null) return;
+    unawaited(
+      showDialog<void>(
+        context: ctx,
+        builder: (_) => _TransferDialog(backend: _backend, tokens: t),
+      ),
+    );
+  }
+
+  /// What's-new popup at the top after an update (Mori 2026-12-15):
+  /// short and general, shown once per version.
+  Future<void> _maybeShowWhatsNew() async {
+    final version = '${_ping['app_version'] ?? ''}';
+    if (version.isEmpty) return;
+    final seen = '${_settings['last_seen_version'] ?? ''}';
+    if (seen == version) return;
+    _persistSession({'last_seen_version': version});
+    if (seen.isEmpty) return; // first install: no popup
+    final key = 'whatsNew${version.replaceAll('.', '')}';
+    final body = tr(key);
+    if (body == key) return; // no notes written for this version
+    final ctx = _navKey.currentContext;
+    if (!mounted || ctx == null) return;
+    await showDialog<void>(
+      context: ctx,
+      builder: (dialogCtx) => Directionality(
+        textDirection: L10n.dir,
+        child: AlertDialog(
+          alignment: Alignment.topCenter,
+          backgroundColor: t.cardBg,
+          title: Text(
+            tr('whatsNewTitle', {'v': fa(version)}),
+            style: TextStyle(color: t.textPrimary),
+          ),
+          content: Text(
+            body,
+            style: TextStyle(fontSize: 16, height: 1.9, color: t.textBody),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: Text(tr('ok')),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openSettings() async {

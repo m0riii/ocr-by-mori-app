@@ -1,7 +1,40 @@
-# OCR by Mori — UI samples
+<div dir="rtl">
 
-Runnable Windows look-and-feel sample for the OCR by Mori main screen,
-built with Flutter. Static data only; this is for judging the real
-rendered output on Windows before the full rewrite.
+# OCR by Mori
 
-Download the Windows build from the `samples-v1` release.
+برنامه ویندوزی تبدیل اسناد اسکن‌شده فارسی به متن قابل جستجو — کاملاً آفلاین، بدون نیاز به اینترنت.
+
+آخرین نسخه: **v0.9**
+
+## دانلود
+
+[دانلود نسخه ویندوز (v0.9)](https://github.com/m0riii/ocr-by-mori-app/releases/download/v0.9/OCR-by-Mori-windows.zip)
+
+حجم فایل حدود ۳۳۵ مگابایت است. بعد از دانلود، فایل زیپ را از حالت فشرده خارج کنید و برنامه را اجرا کنید؛ نیازی به نصب جداگانه نیست.
+
+## قابلیت‌ها
+
+- خواندن اسناد و فایل‌های PDF اسکن‌شده و استخراج متن فارسی آن‌ها
+- جستجوی تمام‌متن در همه اسناد، با نمایش نام فایل و شماره صفحه
+- نمایش متن هر صفحه کنار تصویر همان صفحه
+- ارسال و دریافت فایل توی شبکه داخلی، بدون اینترنت و بدون برنامه جدا
+- به‌روزرسانی برنامه و موتور OCR از داخل خود برنامه
+- رابط کاربری فارسی و انگلیسی، با تم روشن و تیره
+
+## حریم خصوصی
+
+همه پردازش‌ها روی رایانه خودتان انجام می‌شود و اسناد شما به هیچ سروری فرستاده نمی‌شود.
+
+## پشتیبانی
+
+mori.jacobi@gmail.com
+
+## حقوق و اعتبارها
+
+Copyright (c) 2026 Mori Jacobi. All rights reserved.
+
+دانلود و استفاده از نسخه رسمی برنامه آزاد است؛ کپی، انتشار مجدد یا فروش آن بدون اجازه کتبی ممنوع است. جزئیات در فایل [LICENSE](LICENSE) آمده است.
+
+موتور OCR برنامه بر پایه [Ketab OCR](https://github.com/iw4p/ketab-ocr) است. اعتبار کامل اجزای استفاده‌شده در فایل [NOTICE](NOTICE) آمده است.
+
+</div>

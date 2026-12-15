@@ -81,7 +81,7 @@ def test_page_preview() -> None:
         jpeg = base64.b64decode(r["image_base64"])
         assert jpeg[:2] == b"\xff\xd8", jpeg[:8]  # JPEG magic
         with Image.open(__import__("io").BytesIO(jpeg)) as out:
-            assert out.width == 1400, out.size
+            assert out.width == 1000, out.size
         print("page preview image ok")
 
     try:
@@ -288,8 +288,8 @@ def main() -> int:
             return msg["result"]
 
     ping = call("ping")
-    assert ping["app_version"] == "0.8.5", ping
-    assert ping["engine_version"] == "1.7.0", ping
+    assert ping["app_version"] == "0.9", ping
+    assert ping["engine_version"] == "1.8.1", ping
     assert ping["model_version"] == "v10", ping
     print("ping ok:", ping["app_version"], ping["engine_version"], ping["model_version"])
 

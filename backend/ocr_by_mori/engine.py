@@ -217,6 +217,10 @@ def extract_texts(
     models = load_models(status_cb)
     if status_cb:
         status_cb("در حال خواندن صفحات…")
+    if progress_cb:
+        # Report 0/total up front so the UI shows the page count and
+        # stage immediately instead of sitting on a bare 0%.
+        progress_cb(0, total)
 
     def _progress(k: int, page) -> None:
         if progress_cb:
@@ -252,6 +256,10 @@ def convert_book(
 
     if status_cb:
         status_cb("در حال خواندن صفحات…")
+    if progress_cb:
+        # Report 0/total up front so the UI shows the page count and
+        # stage immediately instead of sitting on a bare 0%.
+        progress_cb(0, total)
 
     def _progress(k: int, page) -> None:
         if progress_cb:

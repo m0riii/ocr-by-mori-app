@@ -1,0 +1,673 @@
+part of 'main.dart';
+
+// File transfer page (v0.9): send + receive on the LAN, LocalSend
+// protocol. Approved mockup: button top of home, two panels, fixed
+// editable network name with a pencil, save folder at the bottom.
+
+String _fmtSize(int bytes) {
+  if (bytes < 1024) return '${fa(bytes)} B';
+  if (bytes < 1024 * 1024) return '${fa((bytes / 1024).toStringAsFixed(1))} KB';
+  return '${fa((bytes / 1024 / 1024).toStringAsFixed(1))} MB';
+}
+
+class _TransferDialog extends StatefulWidget {
+  final BackendClient backend;
+  final Tokens tokens;
+  const _TransferDialog({required this.backend, required this.tokens});
+  @override
+  State<_TransferDialog> createState() => _TransferDialogState();
+}
+
+class _TransferDialogState extends State<_TransferDialog> {
+  Tokens get t => widget.tokens;
+  Map<String, dynamic> _status = {};
+  List<Map<String, dynamic>> _devices = [];
+  final List<String> _files = [];
+  bool _searching = false;
+  bool _sending = false;
+  double? _sendPercent;
+  double? _receivePercent;
+  String _message = '';
+  String? _lastReceived;
+  StreamSubscription<BackendEvent>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = widget.backend.events.listen(_onEvent);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  void _onEvent(BackendEvent e) {
+    if (!mounted) return;
+    switch (e.name) {
+      case 'transfer_send_progress':
+        setState(
+          () => _sendPercent = (e.data['percent'] as num?)?.toDouble(),
+        );
+      case 'transfer_receive_progress':
+        setState(
+          () => _receivePercent = (e.data['percent'] as num?)?.toDouble(),
+        );
+      case 'transfer_received':
+        setState(() {
+          _receivePercent = null;
+          _lastReceived = '${e.data['fileName'] ?? ''}';
+          _message = tr('receivedOk', {'name': _lastReceived});
+        });
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final s = await widget.backend.call('transfer_status');
+      if (mounted) setState(() => _status = s);
+    } catch (_) {}
+    unawaited(_discover());
+  }
+
+  Future<void> _discover() async {
+    if (_searching) return;
+    setState(() => _searching = true);
+    try {
+      final r = await widget.backend.call('localsend_discover');
+      if (!mounted) return;
+      setState(
+        () => _devices = (r['devices'] as List)
+            .cast<Map<String, dynamic>>(),
+      );
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  Future<void> _pickFiles() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: tr('pickFile'),
+      allowMultiple: true,
+    );
+    if (picked == null) return;
+    setState(() {
+      for (final f in picked.files) {
+        if (f.path != null && !_files.contains(f.path)) _files.add(f.path!);
+      }
+    });
+  }
+
+  Future<void> _sendTo(Map<String, dynamic> device) async {
+    if (_files.isEmpty || _sending) return;
+    setState(() {
+      _sending = true;
+      _sendPercent = 0;
+      _message = '';
+    });
+    try {
+      final r = await widget.backend.call('transfer_send_files', {
+        'ip': device['ip'],
+        'port': device['port'],
+        'protocol': device['protocol'],
+        'paths': _files,
+      });
+      if (!mounted) return;
+      setState(() {
+        _message = r['sent'] == true
+            ? tr('sentOk')
+            : tr('sendFailed', {'e': r['error'] ?? ''});
+        if (r['sent'] == true) _files.clear();
+      });
+    } catch (e) {
+      if (mounted) setState(() => _message = tr('sendFailed', {'e': '$e'}));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _sendPercent = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _editName() async {
+    final controller = TextEditingController(
+      text: '${_status['alias'] ?? ''}',
+    );
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: L10n.dir,
+        child: AlertDialog(
+          backgroundColor: t.cardBg,
+          title: Text(
+            tr('editYourName'),
+            style: TextStyle(color: t.textPrimary),
+          ),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            style: TextStyle(color: t.textPrimary),
+            decoration: InputDecoration(hintText: tr('yourNameHint')),
+            onSubmitted: (v) => Navigator.pop(ctx, v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr('cancel')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, controller.text),
+              child: Text(tr('save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == null) return;
+    final r = await widget.backend.call('set_settings', {
+      'patch': {'localsend_alias': saved},
+    });
+    if (!mounted) return;
+    setState(() => _status = {..._status, 'alias': r['localsend_alias']});
+  }
+
+  Future<void> _changeFolder() async {
+    final path = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: tr('pickSaveFolder'),
+    );
+    if (path == null) return;
+    await widget.backend.call('set_settings', {
+      'patch': {'transfer_save_dir': path, 'transfer_save_asked': true},
+    });
+    if (mounted) setState(() => _status = {..._status, 'save_dir': path});
+  }
+
+  Widget _panel(String title, List<Widget> children) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: t.cardBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: t.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: t.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final listening = _status['listening'] == true;
+    return Directionality(
+      textDirection: L10n.dir,
+      child: Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(24),
+        child: Container(
+          width: 980,
+          constraints: const BoxConstraints(maxHeight: 760),
+          padding: const EdgeInsets.all(26),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: t.bgGradient,
+            ),
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '⇄ ${tr('transfer')}',
+                            style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w900,
+                              color: t.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            tr('transferSub'),
+                            style: TextStyle(color: t.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: Icon(Icons.close, color: t.iconColor),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _panel('📤 ${tr('sendFiles')}', [
+                        DropTarget(
+                          onDragDone: (detail) => setState(() {
+                            for (final f in detail.files) {
+                              if (!_files.contains(f.path)) {
+                                _files.add(f.path);
+                              }
+                            }
+                          }),
+                          child: InkWell(
+                            onTap: _pickFiles,
+                            borderRadius: BorderRadius.circular(16),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 30,
+                                horizontal: 16,
+                              ),
+                              decoration: BoxDecoration(
+                                color: t.fieldBg,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: t.accent),
+                              ),
+                              child: Text(
+                                _files.isEmpty
+                                    ? tr('dropFilesHere')
+                                    : '${tr('filesSelected', {'n': fa(_files.length)})}\n${_files.map((p) => p.split(RegExp(r'[\\/]')).last).join('، ')}',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  color: t.textBody,
+                                  height: 1.8,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (_files.isNotEmpty)
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: TextButton(
+                              onPressed: () => setState(_files.clear),
+                              child: Text(tr('clearSelection')),
+                            ),
+                          ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _searching
+                                    ? tr('searchingDevices')
+                                    : (_devices.isEmpty
+                                          ? tr('noDevicesFound')
+                                          : ''),
+                                style: TextStyle(color: t.textMuted),
+                              ),
+                            ),
+                            if (_searching)
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                ),
+                              ),
+                            TextButton(
+                              onPressed: _searching ? null : _discover,
+                              child: Text(tr('refresh')),
+                            ),
+                          ],
+                        ),
+                        for (final d in _devices)
+                          Container(
+                            margin: const EdgeInsets.only(top: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: t.fieldBg,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: t.fieldBorder),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${d['deviceType'] == 'mobile' ? '📱' : '💻'} ${d['alias']}',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      color: t.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                _BlueButton(
+                                  label: tr('sendTo'),
+                                  onTap: _files.isEmpty || _sending
+                                      ? null
+                                      : () => unawaited(_sendTo(d)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (_sendPercent != null) ...[
+                          const SizedBox(height: 14),
+                          LinearProgressIndicator(
+                            value: (_sendPercent! / 100).clamp(0, 1),
+                            minHeight: 8,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            tr('sendingPct', {
+                              'n': fa(_sendPercent!.toStringAsFixed(1)),
+                            }),
+                            style: TextStyle(color: t.textBody),
+                          ),
+                        ],
+                      ]),
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      child: _panel('📥 ${tr('receiveFiles')}', [
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: listening
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFFEE2E2),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                listening
+                                    ? '🟢 ${tr('readyToReceive')}'
+                                    : '🔴 ${tr('receiverOff')}',
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF14532D),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      tr('yourNetworkName', {
+                                        'name': _status['alias'] ?? '…',
+                                      }),
+                                      style: const TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF14532D),
+                                      ),
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: _editName,
+                                    icon: const Text('✏️'),
+                                    label: Text(tr('editName')),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                tr('askBeforeReceive'),
+                                style: const TextStyle(
+                                  color: Color(0xFF166534),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_receivePercent != null) ...[
+                          const SizedBox(height: 14),
+                          LinearProgressIndicator(
+                            value: (_receivePercent! / 100).clamp(0, 1),
+                            minHeight: 8,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            tr('receivingPct', {
+                              'n': fa(_receivePercent!.toStringAsFixed(1)),
+                            }),
+                            style: TextStyle(color: t.textBody),
+                          ),
+                        ],
+                        if (_lastReceived != null) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            '✅ ${tr('lastReceived', {'name': _lastReceived})}',
+                            style: TextStyle(color: t.textBody),
+                          ),
+                        ],
+                      ]),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: t.cardBg,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: t.cardBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '📁 ${tr('saveFolderLine')}',
+                              style: TextStyle(
+                                fontSize: 16,
+                                color: t.textPrimary,
+                              ),
+                            ),
+                            Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Text(
+                                '${_status['save_dir'] ?? '…'}',
+                                style: TextStyle(color: t.textMuted),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      OutlinedButton(
+                        onPressed: _changeFolder,
+                        child: Text(tr('changeFolder')),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_message.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    _message,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: t.textPrimary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Incoming-file dialog (first receive also asks where to save).
+Future<void> _showTransferRequest(
+  BuildContext context,
+  BackendClient backend,
+  Tokens t,
+  Map<String, dynamic> data,
+) async {
+  final sender = (data['sender'] as Map?)?.cast<String, dynamic>() ?? {};
+  final files = (data['files'] as List? ?? [])
+      .cast<Map<String, dynamic>>();
+  var saveDir = '${data['save_dir'] ?? ''}';
+  final askSaveDir = data['ask_save_dir'] == true;
+  var remember = true;
+  final totalSize = files.fold<int>(
+    0,
+    (sum, f) => sum + ((f['size'] as num?)?.toInt() ?? 0),
+  );
+
+  final decision = await showDialog<Map<String, dynamic>>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => Directionality(
+        textDirection: L10n.dir,
+        child: AlertDialog(
+          backgroundColor: t.cardBg,
+          title: Text(
+            '📥 ${tr('incomingTitle')}',
+            style: TextStyle(color: t.textPrimary),
+          ),
+          content: SizedBox(
+            width: 520,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  tr('incomingFrom', {'name': sender['alias'] ?? ''}),
+                  style: TextStyle(fontSize: 17, color: t.textPrimary),
+                ),
+                const SizedBox(height: 10),
+                for (final f in files)
+                  Text(
+                    '${f['fileName']}  (${_fmtSize((f['size'] as num?)?.toInt() ?? 0)})',
+                    style: TextStyle(color: t.textBody),
+                  ),
+                if (files.length > 1)
+                  Text(
+                    _fmtSize(totalSize),
+                    style: TextStyle(color: t.textMuted),
+                  ),
+                if (askSaveDir) ...[
+                  const SizedBox(height: 18),
+                  Text(
+                    tr('whereSave'),
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: t.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: t.fieldBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFFF59E0B),
+                        width: 2,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Text(
+                              saveDir,
+                              style: TextStyle(color: t.textBody),
+                            ),
+                          ),
+                        ),
+                        OutlinedButton(
+                          onPressed: () async {
+                            final path = await FilePicker.platform
+                                .getDirectoryPath(
+                                  dialogTitle: tr('pickSaveFolder'),
+                                );
+                            if (path != null) {
+                              setLocal(() => saveDir = path);
+                            }
+                          },
+                          child: Text(tr('pickOtherFolder')),
+                        ),
+                      ],
+                    ),
+                  ),
+                  CheckboxListTile(
+                    value: remember,
+                    onChanged: (v) =>
+                        setLocal(() => remember = v ?? true),
+                    title: Text(
+                      tr('alwaysSaveHere'),
+                      style: TextStyle(color: t.textBody),
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, {'accept': false}),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFDC2626),
+              ),
+              child: Text('✖ ${tr('reject')}'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, {
+                'accept': true,
+                'save_dir': saveDir,
+                'remember': askSaveDir && remember,
+              }),
+              child: Text('✅ ${tr('acceptSave')}'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  await backend.call('transfer_decide', {
+    'request_id': data['request_id'],
+    'accept': decision?['accept'] == true,
+    'save_dir': decision?['save_dir'] ?? saveDir,
+    'remember': decision?['remember'] == true,
+  });
+}
