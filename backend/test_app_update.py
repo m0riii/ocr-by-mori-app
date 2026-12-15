@@ -142,12 +142,64 @@ def main() -> None:
         ".backup",
         ".incoming",
         "robocopy",
+        "cd /d %TEMP%",
+        'taskkill /IM "OCR by Mori.exe" /F',
+        'taskkill /IM "ocr-backend.exe" /F',
+        "wait_none",
         "move",
         "OCR by Mori.exe",
         'rmdir /s /q "%STAGING%"',
     ]:
         assert needle in text, needle
     print("updater script ok:", script)
+
+    # Payload updater preference: the NEW version's shipped updater
+    # runs, copied out of staging, with paths/PIDs as arguments.
+    payload = Path(info["payload_dir"])
+    shipped = payload / "updater" / "apply-update.bat"
+    shipped.parent.mkdir(parents=True, exist_ok=True)
+    marker = b"@echo off\r\nrem updater started shipped-marker " + b"x" * 300
+    shipped.write_bytes(marker)
+    script2, args2, source2 = app_update.prepare_updater(
+        payload_dir=payload,
+        staging_dir=Path(info["staging_dir"]),
+        install_dir=Path("C:/Users/Mori/OCR by Mori"),
+        app_pid=111,
+        backend_pid=222,
+        run_id="run-1",
+    )
+    assert source2 == "payload", source2
+    assert script2.read_bytes() == marker
+    assert args2[0] == str(payload) and args2[2].endswith("OCR by Mori")
+    assert args2[4:] == ["111", "222", "run-1"], args2
+    # The shipped template in the repo carries the full swap logic.
+    template = (
+        Path(__file__).resolve().parent.parent
+        / "updater" / "apply-update.bat"
+    ).read_bytes().decode("utf-8")
+    for needle in [
+        "updater started", "cd /d %TEMP%",
+        'taskkill /IM "OCR by Mori.exe" /F',
+        'taskkill /IM "ocr-backend.exe" /F',
+        "wait_none", "robocopy", ".backup", ".incoming",
+        "tasklist", "%~1", "%~7",
+    ]:
+        assert needle in template, needle
+    print("payload updater preference ok")
+
+    # Fallback: payload without updater -> generated script.
+    shipped.unlink()
+    script3, args3, source3 = app_update.prepare_updater(
+        payload_dir=payload,
+        staging_dir=Path(info["staging_dir"]),
+        install_dir=Path("C:/Users/Mori/OCR by Mori"),
+        app_pid=111,
+        backend_pid=222,
+        run_id="run-2",
+    )
+    assert source3 == "generated" and args3 == [], (source3, args3)
+    assert "taskkill" in script3.read_text(encoding="utf-8")
+    print("generated fallback ok")
 
     # Once running the staged version, status cleans it up (no loop).
     done = app_update.staged_status(current_version=VERSION)

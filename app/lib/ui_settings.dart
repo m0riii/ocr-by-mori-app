@@ -657,6 +657,21 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       tr('repoLine', {'repo': widget.ping['repo']}),
                       size: 12,
                     ),
+                    // ---- app log ----
+                    _section(tr('logSection')),
+                    _line(tr('logHint'), size: 13),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FilledButton(
+                        onPressed: () => _showLogDialog(
+                          context,
+                          widget.backend,
+                          t,
+                          widget.showError,
+                        ),
+                        child: Text(tr('viewLog')),
+                      ),
+                    ),
                     // ---- support & developer ----
                     _section(tr('supportSection')),
                     Row(
@@ -697,6 +712,123 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       ),
     );
   }
+}
+
+/// App log viewer (Settings «لاگ برنامه»): tail of app.log +
+/// transfer.log + apply-update.log from the backend, monospace LTR
+/// selectable text, refresh / copy / clear. Mori asked for a log
+/// section so a failure shows exactly where it broke (2026-12-15).
+Future<void> _showLogDialog(
+  BuildContext context,
+  BackendClient backend,
+  Tokens t,
+  void Function(String) showError,
+) async {
+  var text = '';
+  var loading = true;
+  var copied = false;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        Future<void> load() async {
+          setState(() => loading = true);
+          try {
+            final r = await backend.call('get_logs', {'lines': 300});
+            text = '${r['text'] ?? ''}';
+          } catch (e) {
+            text = tr('logLoadFailed', {'e': e});
+          }
+          if (context.mounted) setState(() => loading = false);
+        }
+
+        if (loading && text.isEmpty) {
+          unawaited(load());
+        }
+        return Directionality(
+          textDirection: L10n.dir,
+          child: AlertDialog(
+            title: Text(
+              tr('logSection'),
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: t.textPrimary,
+              ),
+            ),
+            content: SizedBox(
+              width: 720,
+              height: MediaQuery.sizeOf(context).height * 0.62,
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: t.fieldBg,
+                  border: Border.all(color: t.fieldBorder),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : Directionality(
+                        // Log lines are timestamps/paths: always LTR.
+                        textDirection: TextDirection.ltr,
+                        child: SingleChildScrollView(
+                          child: SelectableText(
+                            text.isEmpty ? tr('logEmpty') : text,
+                            style: TextStyle(
+                              fontFamily: 'Consolas',
+                              fontFamilyFallback: const [
+                                'Courier New',
+                                'monospace',
+                              ],
+                              fontSize: 12,
+                              height: 1.5,
+                              color: t.textBody,
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: loading ? null : load,
+                child: Text(tr('refresh')),
+              ),
+              TextButton(
+                onPressed: loading || text.isEmpty
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(text: text));
+                        if (context.mounted) {
+                          setState(() => copied = true);
+                        }
+                      },
+                child: Text(copied ? tr('logCopied') : tr('copyLog')),
+              ),
+              TextButton(
+                onPressed: loading
+                    ? null
+                    : () async {
+                        try {
+                          await backend.call('clear_logs');
+                        } catch (e) {
+                          showError(tr('logLoadFailed', {'e': e}));
+                        }
+                        copied = false;
+                        await load();
+                      },
+                child: Text(tr('clearLog')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('close')),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 }
 
 /// Blue gradient button with a lively hover: lifts, brightens and

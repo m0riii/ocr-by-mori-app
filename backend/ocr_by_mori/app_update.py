@@ -6,7 +6,9 @@ Flow (Telegram-style, like the engine update):
      sha256 when the release metadata provides them, and safely
      extracts it there. Nothing in the install folder is touched.
   2. The UI then offers «راه‌اندازی مجدد» / «بعداً». On restart,
-     ``launch_staged_install`` writes a cmd (.bat) updater that waits
+     ``launch_staged_install`` runs the updater shipped inside the
+     staged payload (``updater/apply-update.bat``; generated script
+     only as fallback for old payloads) that waits
      for the app + backend processes to exit, swaps the staged payload
      into the install folder (keeping the previous install as a
      sibling ``.backup`` folder for rollback), relaunches the app and
@@ -39,12 +41,17 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import APP_VERSION, REPO
+from . import APP_VERSION, REPO, applog
 from .paths import app_data_dir
 from .updater import is_newer
 
 APP_EXE = "OCR by Mori.exe"
 BACKEND_EXE = "ocr-backend.exe"
+# Standalone updater shipped inside the release payload, so the NEW
+# version's updater performs the swap. Generating the script from the
+# running (old) version meant updater fixes only took effect one
+# version later (Mori, 2026-12-15: root-fix it).
+PAYLOAD_UPDATER_REL = Path("updater") / "apply-update.bat"
 _MAX_UNCOMPRESSED = 2 * 1024**3  # release zip is ~335 MB
 _MAX_MEMBERS = 20000
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+){1,3}$")
@@ -239,7 +246,9 @@ def stage_zip_file(
         raise
     info = _staged_ok(v)
     if info is None:  # pragma: no cover - validated above
+        applog.error("update", f"stage validation failed version={v}")
         raise AppUpdateError("آماده‌سازی به‌روزرسانی ناموفق بود.")
+    applog.info("update", f"staged version={v} payload={info['payload_dir']}")
     return info
 
 
@@ -308,10 +317,12 @@ def download_and_stage(
                 "فایل دانلودشده سالم نیست (چک‌سام نمی‌خواند)؛ دوباره امتحان کنید."
             )
         info = stage_zip_file(part, v, url=url, sha256=actual_sha)
-    except AppUpdateError:
+    except AppUpdateError as exc:
+        applog.error("update", f"download/stage failed version={v}: {exc}")
         part.unlink(missing_ok=True)
         raise
     except Exception as exc:
+        applog.exception("update", f"download failed version={v}", exc)
         part.unlink(missing_ok=True)
         raise AppUpdateError(f"دانلود به‌روزرسانی ناموفق بود: {exc}") from exc
     part.unlink(missing_ok=True)
@@ -366,6 +377,9 @@ def write_updater_script(
     lines = [
         "@echo off",
         "chcp 65001 >nul",
+        # Never run with cwd inside the install folder: that alone
+        # can lock the folder against the rename swap.
+        "cd /d %TEMP%",
         # First real action: prove we started (backend waits for
         # this marker before letting the UI exit).
         f'echo %DATE% %TIME% updater started {run_id} >> "{log_esc}"',
@@ -397,6 +411,29 @@ def write_updater_script(
             ]
     lines += [
         "timeout /t 1 /nobreak >nul",
+        # v0.9.2: app/backend PIDs exited but a child/remnant process
+        # still locked the install folder, so the rename swap failed
+        # (manual rename worked once Mori closed everything). Force-
+        # kill any remaining app/backend processes, then wait until
+        # none remain before copying/swapping.
+        f'echo %DATE% %TIME% closing remaining app processes >> "%LOG%"',
+        f'taskkill /IM "{APP_EXE}" /F >nul 2>&1',
+        f'taskkill /IM "{BACKEND_EXE}" /F >nul 2>&1',
+        "set /a TRIES=0",
+        ":wait_none",
+        f'tasklist /FI "IMAGENAME eq {APP_EXE}" /NH 2>nul | find /I "{APP_EXE}" >nul',
+        "if not errorlevel 1 goto still_running",
+        f'tasklist /FI "IMAGENAME eq {BACKEND_EXE}" /NH 2>nul | find /I "{BACKEND_EXE}" >nul',
+        "if errorlevel 1 goto none_running",
+        ":still_running",
+        "set /a TRIES+=1",
+        "if %TRIES% GEQ 30 goto none_running",
+        f'taskkill /IM "{APP_EXE}" /F >nul 2>&1',
+        f'taskkill /IM "{BACKEND_EXE}" /F >nul 2>&1',
+        "timeout /t 1 /nobreak >nul",
+        "goto wait_none",
+        ":none_running",
+        "timeout /t 1 /nobreak >nul",
         'echo %DATE% %TIME% copying new version >> "%LOG%"',
         'if exist "%INCOMING%" rmdir /s /q "%INCOMING%"',
         'robocopy "%PAYLOAD%" "%INCOMING%" /E /NFL /NDL /NJH /NJS /NP >nul',
@@ -408,7 +445,7 @@ def write_updater_script(
         'move "%INSTALL%" "%BACKUP%" >nul 2>&1',
         "if not errorlevel 1 goto swapped_old",
         "set /a TRIES+=1",
-        "if %TRIES% GEQ 15 goto swap_failed",
+        "if %TRIES% GEQ 30 goto swap_failed",
         "timeout /t 1 /nobreak >nul",
         "goto swap_old",
         ":swapped_old",
@@ -427,6 +464,9 @@ def write_updater_script(
         "goto relaunch_old",
         ":swap_failed",
         'echo %DATE% %TIME% update failed: swap >> "%LOG%"',
+        # Diagnosis: which process still holds the folder?
+        f'tasklist /FI "IMAGENAME eq {APP_EXE}" >> "%LOG%" 2>&1',
+        f'tasklist /FI "IMAGENAME eq {BACKEND_EXE}" >> "%LOG%" 2>&1',
         "echo Update failed while replacing files. The old version will reopen.",
         ":relaunch_old",
         f'if exist "%INSTALL%\\{APP_EXE}" start "" /D "%INSTALL%" "%INSTALL%\\{APP_EXE}"',
@@ -436,6 +476,59 @@ def write_updater_script(
     ]
     script.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
     return script
+
+
+def prepare_updater(
+    *,
+    payload_dir: Path,
+    staging_dir: Path,
+    install_dir: Path,
+    app_pid: int,
+    backend_pid: int,
+    run_id: str = "",
+) -> tuple[Path, list[str], str]:
+    """Pick the updater to run: the staged payload's own script first.
+
+    Returns (script_path, extra_args, source) where source is
+    "payload" or "generated". The payload script is copied out of the
+    staging folder first (it deletes staging at the end and itself),
+    and receives install/staging/payload/log/PIDs/run-id as arguments.
+    Falls back to the generated script only when the payload has no
+    usable updater (releases before v0.9.3).
+    """
+    root = update_root()
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "apply-update.ps1").unlink(missing_ok=True)
+    log = root / "apply-update.log"
+    candidate = Path(payload_dir) / PAYLOAD_UPDATER_REL
+    try:
+        data = candidate.read_bytes()
+    except OSError:
+        data = b""
+    # Sanity: a real updater, not a truncated/foreign file.
+    if 200 < len(data) < 200_000 and b"updater started" in data:
+        script = root / "apply-update.bat"
+        script.write_bytes(data)
+        args = [
+            str(payload_dir),
+            str(staging_dir),
+            str(install_dir),
+            str(log),
+            str(int(app_pid or 0)),
+            str(int(backend_pid or 0)),
+            str(run_id),
+        ]
+        return script, args, "payload"
+    script = write_updater_script(
+        payload_dir=payload_dir,
+        staging_dir=staging_dir,
+        install_dir=install_dir,
+        app_pid=app_pid,
+        backend_pid=backend_pid,
+        run_id=run_id,
+    )
+    return script, [], "generated"
+
 
 
 def install_dir() -> Path | None:
@@ -473,13 +566,19 @@ def launch_staged_install(app_pid: int) -> dict:
         f"launch requested run={run_id} version={status.get('version')} "
         f"install={target}",
     )
-    script = write_updater_script(
+    script, script_args, script_source = prepare_updater(
         payload_dir=Path(status["payload_dir"]),
         staging_dir=Path(status["staging_dir"]),
         install_dir=target,
         app_pid=int(app_pid or 0),
         backend_pid=os.getpid(),
         run_id=run_id,
+    )
+    _append_log(log, f"updater source={script_source} run={run_id}")
+    applog.info(
+        "update",
+        f"install launch version={status.get('version')} "
+        f"source={script_source} run={run_id}",
     )
     # Visible console (no CREATE_NO_WINDOW / DETACHED_PROCESS): the
     # user sees progress and any error instead of a silent loop.
@@ -488,11 +587,12 @@ def launch_staged_install(app_pid: int) -> dict:
     )
     try:
         proc = subprocess.Popen(  # noqa: S603
-            ["cmd", "/c", str(script)],
+            ["cmd", "/c", str(script), *script_args],
             creationflags=flags,
             close_fds=True,
         )
     except OSError as exc:
+        applog.exception("update", f"updater launch failed run={run_id}", exc)
         _append_log(log, f"launch failed run={run_id}: {exc}")
         raise AppUpdateError(
             "برنامهٔ به‌روزرسانی اجرا نشد؛ برنامه باز می‌ماند. "
@@ -516,6 +616,10 @@ def launch_staged_install(app_pid: int) -> dict:
         proc.terminate()
     except OSError:
         pass
+    applog.error(
+        "update",
+        f"updater launch not verified run={run_id} exit={proc.poll()}",
+    )
     _append_log(
         log, f"launch not verified run={run_id} exit={proc.poll()}"
     )

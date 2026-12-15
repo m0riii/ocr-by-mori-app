@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import engine
+from . import applog, engine
 from .search_index import SearchIndex, sha1_of
 
 SUPPORTED_SUFFIXES = {
@@ -95,12 +95,14 @@ class Indexer:
 
     # ---------- folders ----------
     def add_folder(self, path: str) -> None:
+        applog.info("index", f"add folder {path}")
         self.index.add_folder(path)
         self._start_watcher_for(path)
         self.rescan()
         self.nudge()
 
     def remove_folder(self, path: str) -> None:
+        applog.info("index", f"remove folder {path}")
         self.index.remove_folder(path)
         self._stop_watcher()
         self._start_watcher()
@@ -134,6 +136,12 @@ class Indexer:
                         )
                         new += 1
         stats = self.index.stats()
+        if new:
+            applog.info(
+                "index",
+                f"rescan found={found} new={new} "
+                f"done={stats['done']}/{stats['total']}",
+            )
         self._report_progress(stats)
         return {"found": found, "new": new, **stats}
 
@@ -205,17 +213,23 @@ class Indexer:
                 page_texts,
                 sha1=sha1_of(path),
             )
+            applog.info(
+                "index",
+                f"indexed {path} pages={len(page_texts)} ocr={used_ocr}",
+            )
             self._emit(
                 "file_done",
                 {"path": path, "pages": len(page_texts), "ocr": used_ocr},
             )
         except FileNotFoundError:
+            applog.warn("index", f"file gone, removed from index: {path}")
             self.index.conn.execute(
                 "DELETE FROM files WHERE id=?", (file_id,)
             )
             self.index.conn.commit()
             self._emit("file_gone", {"path": path})
         except Exception as exc:  # noqa: BLE001
+            applog.exception("index", f"indexing failed {path}", exc)
             self.index.set_status(file_id, "error", str(exc)[:500])
             self._emit("file_error", {"path": path, "error": str(exc)[:200]})
         finally:

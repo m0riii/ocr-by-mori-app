@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ocr_by_mori import APP_VERSION, ENGINE_VERSION, MODEL_VERSION, REPO, SUPPORT_EMAIL
 from ocr_by_mori import archive as archive_store
-from ocr_by_mori import app_update, engine, engine_update, localsend, updater
+from ocr_by_mori import app_update, applog, engine, engine_update, localsend, updater
 from ocr_by_mori.indexer import Indexer
 from ocr_by_mori.paths import app_data_dir, load_settings, save_settings
 from ocr_by_mori.search_index import SearchIndex, sha1_of
@@ -235,6 +235,12 @@ def _models_up_to_date_text(result: dict) -> str:
 
 class Backend:
     def __init__(self, out) -> None:
+        applog.info(
+            "app",
+            f"backend start version={APP_VERSION} "
+            f"engine={engine_update.active_engine_version()} "
+            f"model={engine.installed_model_version()}",
+        )
         self.out = out
         self._write_lock = threading.Lock()
         self._index_lock = threading.Lock()
@@ -273,12 +279,18 @@ class Backend:
                 default_dir=self._transfer_default_dir(),
             )
         except OSError as exc:
+            applog.error("transfer", f"receiver not listening: {exc!r}")
             # Port taken (LocalSend app running here): sending still
             # works, receiving reports unavailable in the UI.
             self._transfer_status = {
                 "listening": False, "alias": localsend.get_alias(),
                 "error": str(exc),
             }
+        else:
+            applog.info(
+                "transfer",
+                f"receiver status={self._transfer_status}",
+            )
 
     # ------------------------------------------------------------ io
     def send(self, obj: dict) -> None:
@@ -323,6 +335,7 @@ class Backend:
         params = req.get("params") or {}
         handler = getattr(self, f"cmd_{cmd}", None)
         if handler is None:
+            applog.warn("cmd", f"unknown command: {cmd}")
             self.send({"id": rid, "ok": False, "error": f"unknown command: {cmd}"})
             return
         if getattr(handler, "_async", False):
@@ -334,6 +347,7 @@ class Backend:
             result = handler(params)
             self.send({"id": rid, "ok": True, "result": result})
         except Exception as exc:  # noqa: BLE001
+            applog.exception("cmd", f"command {cmd} failed", exc)
             self.send({"id": rid, "ok": False, "error": str(exc)})
 
     def _run_async(self, rid, handler, params) -> None:
@@ -341,6 +355,9 @@ class Backend:
             result = handler(params)
             self.send({"id": rid, "ok": True, "result": result})
         except Exception as exc:  # noqa: BLE001
+            applog.exception(
+                "cmd", f"async command {handler.__name__} failed", exc
+            )
             self.send({"id": rid, "ok": False, "error": str(exc)})
 
     # -------------------------------------------------------- commands
@@ -448,6 +465,13 @@ class Backend:
         query = (p.get("query") or "").strip()
         if not query:
             return {"results": []}
+        try:
+            return self._search(query, p)
+        except Exception as exc:  # noqa: BLE001
+            applog.exception("search", f"search failed query={query!r}", exc)
+            raise
+
+    def _search(self, query: str, p: dict) -> dict:
         with self._index_lock:
             results = self.index.search(query, int(p.get("limit") or 100))
             if p.get("record"):
@@ -616,6 +640,7 @@ class Backend:
                 ),
             )
         except Exception as exc:
+            applog.exception("convert", f"convert failed path={src}", exc)
             self.emit("convert_error", {"error": str(exc)})
             raise
         finally:
@@ -687,6 +712,9 @@ class Backend:
                 progress_cb=progress,
             )
         except localsend.LocalSendError as exc:
+            applog.error(
+                "transfer", f"send failed {exc.code}: {exc.message}"
+            )
             return {"sent": False, "error_code": exc.code, "error": exc.message}
 
     cmd_localsend_send._async = True  # type: ignore[attr-defined]
@@ -783,6 +811,9 @@ class Backend:
                 progress_cb=progress,
             )
         except localsend.LocalSendError as exc:
+            applog.error(
+                "transfer", f"send failed {exc.code}: {exc.message}"
+            )
             return {"sent": False, "error_code": exc.code, "error": exc.message}
 
     cmd_transfer_send_files._async = True  # type: ignore[attr-defined]
@@ -803,6 +834,7 @@ class Backend:
     # updates
     def cmd_check_updates(self, p: dict) -> dict:
         manual = bool(p.get("manual"))
+        applog.info("update", f"check updates manual={manual}")
         result = updater.check_updates(
             github_token=self.settings.get("github_token") or None
         )
@@ -819,6 +851,15 @@ class Backend:
             )
         result["engine_models_up_to_date"] = bool(
             result.get("engine_latest") and not result.get("engine_newer")
+        )
+        applog.info(
+            "update",
+            f"check result offline={result.get('offline')} "
+            f"app_latest={result.get('app_latest')} "
+            f"app_newer={result.get('app_newer')} "
+            f"app_check_error={result.get('app_check_error')} "
+            f"engine_latest={result.get('engine_latest')} "
+            f"engine_newer={result.get('engine_newer')}",
         )
         result["app_text"], result["engine_text"] = self._update_texts(result)
         # Never leak asset internals the UI does not need beyond name/url.
@@ -938,6 +979,9 @@ class Backend:
         return app_update.staged_status()
 
     def cmd_app_update_download(self, p: dict) -> dict:
+        applog.info(
+            "update", f"app update download version={p.get('version')}"
+        )
         return app_update.download_and_stage(
             p.get("url") or "",
             p.get("version") or "",
@@ -957,6 +1001,7 @@ class Backend:
 
     def cmd_app_update_install(self, p: dict) -> dict:
         # Launches the updater script; the UI exits immediately after.
+        applog.info("update", "app update install launch requested")
         return app_update.launch_staged_install(int(p.get("app_pid") or 0))
 
     # Legacy command names kept as guarded aliases (no arbitrary
@@ -979,6 +1024,7 @@ class Backend:
     cmd_check_engine_update._async = True  # type: ignore[attr-defined]
 
     def cmd_update_engine(self, _p: dict) -> dict:
+        applog.info("engine", "engine update started")
         return engine_update.update_engine(
             progress_cb=lambda done, total: self.emit(
                 "engine_update_progress", {"done": done, "total": total}
@@ -991,7 +1037,15 @@ class Backend:
         engine.reload_models()
         return {"reloaded": True, **engine_update.engine_info()}
 
+    # app log viewer (Settings «لاگ برنامه»)
+    def cmd_get_logs(self, p: dict) -> dict:
+        return applog.read_logs(int(p.get("lines") or 300))
+
+    def cmd_clear_logs(self, _p: dict) -> dict:
+        return applog.clear_logs()
+
     def cmd_shutdown(self, _p: dict) -> dict:
+        applog.info("app", "backend shutdown")
         threading.Timer(0.2, lambda: os._exit(0)).start()
         return {"bye": True}
 
@@ -1004,7 +1058,11 @@ def main() -> None:
         sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     except Exception:
         pass
-    backend = Backend(sys.stdout)
+    try:
+        backend = Backend(sys.stdout)
+    except Exception as exc:  # noqa: BLE001
+        applog.exception("app", "backend failed to start", exc)
+        raise
     backend.emit(
         "ready",
         {

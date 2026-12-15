@@ -238,7 +238,17 @@ class L10n {
     'whatsNew091': '🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
     'whatsNew092':
         '⇄ بهتر شدن پیدا کردن دستگاه‌ها توی شبکه داخلی\n🛠 رفع باگ‌های جزئی',
+    'whatsNew093': '🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
     'languageSection': 'زبان / Language',
+    'logSection': 'لاگ برنامه',
+    'logHint': 'اگه برنامه جایی گیر کرد، این لاگ نشون می‌ده کجا و چرا.',
+    'viewLog': 'دیدن لاگ',
+    'copyLog': 'کپی لاگ',
+    'logCopied': 'لاگ کپی شد ✓',
+    'clearLog': 'پاک کردن',
+    'logCleared': 'لاگ پاک شد ✓',
+    'logEmpty': 'لاگی ثبت نشده است.',
+    'logLoadFailed': 'لاگ خوانده نشد: {e}',
   };
 
   static const _en = <String, String>{
@@ -422,7 +432,17 @@ class L10n {
     'whatsNew091': '🛠 Minor bug fixes and a smoother app',
     'whatsNew092':
         '⇄ Better device discovery on the local network\n🛠 Minor bug fixes',
+    'whatsNew093': '🛠 Minor bug fixes and a smoother app',
     'languageSection': 'زبان / Language',
+    'logSection': 'App log',
+    'logHint': 'If the app gets stuck somewhere, this log shows where and why.',
+    'viewLog': 'View log',
+    'copyLog': 'Copy log',
+    'logCopied': 'Log copied ✓',
+    'clearLog': 'Clear',
+    'logCleared': 'Log cleared ✓',
+    'logEmpty': 'No log recorded yet.',
+    'logLoadFailed': 'Could not read the log: {e}',
   };
 }
 

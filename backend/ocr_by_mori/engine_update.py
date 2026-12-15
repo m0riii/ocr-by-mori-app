@@ -32,7 +32,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-from . import ENGINE_VERSION, MODEL_VERSION
+from . import ENGINE_VERSION, MODEL_VERSION, applog
 from .engine import installed_model_version, reload_models, user_model_dir
 from .paths import app_data_dir, load_settings, save_settings
 from .updater import bundled_engine_version, is_newer
@@ -176,6 +176,9 @@ def activate_downloaded_engine() -> dict:
             save_settings(settings)
             return {"active": version, "source": "downloaded"}
         except Exception as exc:  # noqa: BLE001 - fall back, never crash
+            applog.exception(
+                "engine", f"downloaded engine {version} failed to load", exc
+            )
             errors.append(f"{version}: {exc}")
             if str(folder) in sys.path:
                 sys.path.remove(str(folder))
@@ -448,7 +451,14 @@ def update_engine(progress_cb: Callable[[int, int], None] | None = None) -> dict
     previous code version kept for rollback).
     """
     check = check_engine_update()
+    applog.info(
+        "engine",
+        f"engine update check offline={check.get('offline')} "
+        f"package_latest={check.get('package_latest')} "
+        f"reader_latest={check.get('reader_latest')}",
+    )
     if check.get("offline"):
+        applog.error("engine", "engine update failed: offline")
         raise ValueError("بررسی آپدیت موتور ناموفق بود (آفلاین).")
     code_installed = ""
     if check.get("package_newer") and check.get("package_latest"):
@@ -497,7 +507,8 @@ def update_engine(progress_cb: Callable[[int, int], None] | None = None) -> dict
                 progress_cb=_progress_factory(done_total),
             )
             done_total += dest.stat().st_size
-    except Exception:
+    except Exception as exc:
+        applog.exception("engine", "engine model download failed", exc)
         shutil.rmtree(staging, ignore_errors=True)
         raise
 
@@ -518,6 +529,11 @@ def update_engine(progress_cb: Callable[[int, int], None] | None = None) -> dict
     save_settings(settings)
     reload_models()
 
+    applog.info(
+        "engine",
+        f"engine update done code_installed={code_installed or '-'} "
+        f"reader={reader}",
+    )
     info = engine_info()
     if code_installed:
         text = (

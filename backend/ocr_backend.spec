@@ -20,6 +20,9 @@ binaries = []
 tmp_ret = collect_all("watchdog")
 datas += tmp_ret[0]
 binaries += tmp_ret[1]
+tmp_ret = collect_all("cryptography")
+datas += tmp_ret[0]
+binaries += tmp_ret[1]
 
 hiddenimports = [
     "ketab_ocr",
@@ -51,6 +54,9 @@ hiddenimports = [
     "pyclipper",
     "lxml",
     "pikepdf",
+    "cryptography",
+    "cryptography.hazmat.primitives.asymmetric.rsa",
+    "cryptography.x509",
 ]
 
 a = Analysis(

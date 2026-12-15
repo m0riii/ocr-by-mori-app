@@ -4,3 +4,5 @@
 # No customtkinter/tkinterdnd2 any more: the UI is Flutter.
 ketab-ocr==1.8.1
 watchdog==4.0.0
+# Self-signed cert for LocalSend HTTPS identity (fingerprint = cert hash).
+cryptography==51.0.1

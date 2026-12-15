@@ -288,7 +288,7 @@ def main() -> int:
             return msg["result"]
 
     ping = call("ping")
-    assert ping["app_version"] == "0.9.2", ping
+    assert ping["app_version"] == "0.9.3", ping
     assert ping["engine_version"] == "1.8.1", ping
     assert ping["model_version"] == "v10", ping
     print("ping ok:", ping["app_version"], ping["engine_version"], ping["model_version"])
@@ -351,6 +351,19 @@ def main() -> int:
     archive = call("archive_list")
     assert archive == {"files": [], "books": []}, archive
     print("archive ok")
+
+    # App log: startup line is recorded, all three sections labelled.
+    logs = call("get_logs", {"lines": 50})
+    assert "===== app.log" in logs["text"], logs["text"][:200]
+    assert "===== transfer.log" in logs["text"], logs["text"][:200]
+    assert "===== apply-update.log" in logs["text"], logs["text"][:200]
+    assert "backend start version=0.9.3" in logs["text"], logs["text"][:500]
+    assert (Path(tmp) / "app.log").is_file()
+    cleared = call("clear_logs")
+    assert cleared["cleared"] is True, cleared
+    logs = call("get_logs", {"lines": 50})
+    assert "backend start" not in logs["text"], logs["text"][:500]
+    print("app log ok")
 
     call("shutdown")
     proc.wait(timeout=10)

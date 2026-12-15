@@ -32,16 +32,20 @@ Protocol notes (LocalSend v2):
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.client
+import ipaddress
 import json
 import mimetypes
 import os
 import platform
 import secrets
+import shutil
 import socket
 import ssl
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -50,6 +54,9 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from . import applog
+from .paths import app_data_dir
 
 MULTICAST_GROUP = "224.0.0.167"
 PORT = 53317
@@ -82,15 +89,206 @@ class LocalSendError(Exception):
         self.message = message
 
 
+# ------------------------------------------------------- diagnostic log
+_log_lock = threading.Lock()
+
+
+def _tlog(message: str) -> None:
+    """Append one line to <app data>/transfer.log. Never raises:
+    diagnostics must not break transfers. No tokens/file contents."""
+    try:
+        path = app_data_dir() / "transfer.log"
+        with _log_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and path.stat().st_size > 512 * 1024:
+                path.write_text("", encoding="utf-8")  # simple rotation
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(f"{stamp} {message}\n")
+    except Exception:
+        pass
+    # Mirror failures into the central app log so one file tells the
+    # whole story; routine discovery chatter stays in transfer.log.
+    lowered = message.lower()
+    if any(
+        word in lowered
+        for word in ("failed", "error", "unavailable", "rejected", "fallback")
+    ):
+        applog.error("transfer", message)
+
+
+# ------------------------------------------------------------ TLS identity
+# LocalSend defaults to HTTPS with a self-signed certificate, and the
+# device fingerprint IS the SHA-256 of that certificate (DER). v0.9.x
+# announced HTTP with a made-up fingerprint: the iOS app never listed
+# this PC, and prepare-upload over HTTPS carried a fingerprint that
+# did not match any certificate, so sends died as «unreachable»
+# (Mori, 2026-12-15, all VPN combinations). Now we generate a real
+# persistent self-signed cert on first run and announce HTTPS.
+_tls_lock = threading.Lock()
+_tls_identity: dict | None = None
+_tls_tried = False
+
+
+def _cert_fingerprint(cert_pem: Path) -> str | None:
+    """Uppercase hex SHA-256 of the DER certificate (LocalSend form)."""
+    try:
+        text = cert_pem.read_text(encoding="utf-8", errors="replace")
+        body = "".join(
+            line.strip()
+            for line in text.splitlines()
+            if line.strip() and "-----" not in line
+        )
+        der = base64.b64decode(body)
+        return hashlib.sha256(der).hexdigest().upper()
+    except Exception:
+        return None
+
+
+def _generate_cert_cryptography(cert_pem: Path, key_pem: Path) -> bool:
+    try:
+        import datetime
+
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+    except Exception:
+        return False
+    try:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name(
+            [x509.NameAttribute(NameOID.COMMON_NAME, DEFAULT_ALIAS)]
+        )
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=3650))
+            .add_extension(
+                x509.SubjectAlternativeName(
+                    [x509.DNSName("localhost"),
+                     x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+                ),
+                critical=False,
+            )
+            .sign(key, hashes.SHA256())
+        )
+        cert_pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        key_pem.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.TraditionalOpenSSL,
+                serialization.NoEncryption(),
+            )
+        )
+        return True
+    except Exception as exc:
+        _tlog(f"cert generate (cryptography) failed: {exc!r}")
+        return False
+
+
+def _generate_cert_openssl(cert_pem: Path, key_pem: Path) -> bool:
+    openssl = shutil.which("openssl")
+    if not openssl:
+        return False
+    try:
+        subprocess.run(
+            [
+                openssl, "req", "-x509", "-newkey", "rsa:2048",
+                "-keyout", str(key_pem), "-out", str(cert_pem),
+                "-days", "3650", "-nodes",
+                "-subj", f"/CN={DEFAULT_ALIAS}",
+            ],
+            check=True, capture_output=True, timeout=60,
+        )
+        return cert_pem.is_file() and key_pem.is_file()
+    except Exception as exc:
+        _tlog(f"cert generate (openssl) failed: {exc!r}")
+        return False
+
+
+def _tls() -> dict | None:
+    """{cert, key, fingerprint, context} or None (HTTP fallback)."""
+    global _tls_identity, _tls_tried
+    with _tls_lock:
+        if _tls_tried:
+            return _tls_identity
+        _tls_tried = True
+        try:
+            folder = app_data_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            cert_pem = folder / "localsend-cert.pem"
+            key_pem = folder / "localsend-key.pem"
+            if not (cert_pem.is_file() and key_pem.is_file()):
+                ok = _generate_cert_cryptography(cert_pem, key_pem)
+                if not ok:
+                    ok = _generate_cert_openssl(cert_pem, key_pem)
+                if not ok:
+                    _tlog("TLS identity unavailable; HTTP fallback")
+                    return None
+                _tlog("TLS identity generated")
+            fingerprint = _cert_fingerprint(cert_pem)
+            if not fingerprint:
+                _tlog("TLS cert unreadable; HTTP fallback")
+                return None
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(str(cert_pem), str(key_pem))
+            _tls_identity = {
+                "cert": cert_pem,
+                "key": key_pem,
+                "fingerprint": fingerprint,
+                "context": ctx,
+            }
+            _tlog(f"TLS identity ready fingerprint={fingerprint[:16]}…")
+            return _tls_identity
+        except Exception as exc:
+            _tlog(f"TLS identity failed: {exc!r}; HTTP fallback")
+            return None
+
+
+def own_protocol() -> str:
+    return "https" if _tls() else "http"
+
+
+def _wrap_tls(server: ThreadingHTTPServer) -> str:
+    """Wrap a bound server socket in TLS; returns the protocol used."""
+    identity = _tls()
+    if identity is None:
+        return "http"
+    try:
+        server.socket = identity["context"].wrap_socket(
+            server.socket, server_side=True
+        )
+        return "https"
+    except Exception as exc:
+        _tlog(f"TLS wrap failed: {exc!r}; HTTP fallback")
+        return "http"
+
+
 def _fingerprint() -> str:
+    identity = _tls()
+    if identity:
+        return identity["fingerprint"]
+    # HTTP fallback only: stable made-up fingerprint (LocalSend's own
+    # HTTP mode also uses a random hash instead of a cert hash).
     user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
-    # Seed uses the default name, not the editable alias, so renaming
-    # does not make this look like a different device.
     seed = f"{DEFAULT_ALIAS}|{platform.node()}|{user}"
-    return hashlib.sha256(seed.encode("utf-8", "replace")).hexdigest()
+    return hashlib.sha256(seed.encode("utf-8", "replace")).hexdigest().upper()
 
 
-def own_info(protocol: str = "http", announce: bool = False) -> dict:
+def _is_self(info: dict) -> bool:
+    fp = str(info.get("fingerprint") or "").upper()
+    return bool(fp) and fp == _fingerprint().upper()
+
+
+def own_info(protocol: str | None = None, announce: bool = False) -> dict:
+    if protocol is None:
+        protocol = own_protocol()
     return {
         "alias": get_alias(),
         "version": "2.0",
@@ -107,7 +305,7 @@ def own_info(protocol: str = "http", announce: bool = False) -> dict:
 def _device_from(info: dict, ip: str) -> dict | None:
     if not isinstance(info, dict) or not info.get("alias"):
         return None
-    if info.get("fingerprint") == _fingerprint():
+    if _is_self(info):
         return None  # ourselves
     return {
         "alias": str(info.get("alias")),
@@ -374,6 +572,9 @@ class _RegisterHandler(BaseHTTPRequestHandler):
             if dev:
                 with _RegisterHandler.lock:
                     _RegisterHandler.found[dev["ip"]] = dev
+                _tlog(
+                    f"register received from {dev['alias']}@{dev['ip']}"
+                )
             body = json.dumps(own_info()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -432,6 +633,7 @@ def _scan_subnet(found: dict[str, dict], lock: threading.Lock, deadline: float) 
                     if dev:
                         with lock:
                             found.setdefault(ip, dev)
+                        _tlog(f"scan register ok {ip} via {protocol}")
                     return
             except Exception:
                 continue
@@ -446,6 +648,7 @@ def discover(timeout: float = 6.0) -> list[dict]:
     lock = threading.Lock()
     deadline = time.time() + max(timeout, 0.5)
     ips = _local_ipv4s()
+    _tlog(f"discover start ips={ips} protocol={own_protocol()}")
 
     # HTTP register server (devices answer our announce here).
     server = None
@@ -458,6 +661,7 @@ def discover(timeout: float = 6.0) -> list[dict]:
     else:
         try:
             server = ThreadingHTTPServer(("0.0.0.0", PORT), _RegisterHandler)
+            _wrap_tls(server)
             threading.Thread(target=server.serve_forever, daemon=True).start()
         except OSError:
             server = None  # LocalSend app (or something) owns the port
@@ -506,7 +710,15 @@ def discover(timeout: float = 6.0) -> list[dict]:
             server.shutdown()
             server.server_close()
     with lock:
-        return sorted(found.values(), key=lambda d: d["alias"].lower())
+        devices = sorted(found.values(), key=lambda d: d["alias"].lower())
+    _tlog(
+        "discover done found="
+        + ",".join(
+            f"{d['alias']}@{d['ip']}:{d['port']}/{d['protocol']}"
+            for d in devices
+        )
+    )
+    return devices
 
 
 # ---------------------------------------------------------------- sending
@@ -618,6 +830,7 @@ def _prepare_and_upload_many(
         raw = resp.read()
     finally:
         conn.close()
+    _tlog(f"prepare-upload {protocol}://{ip}:{port} status={resp.status}")
     if resp.status == 401:
         raise LocalSendError("pin_required", "دستگاه مقصد PIN می‌خواهد.")
     if resp.status == 403:
@@ -682,27 +895,35 @@ def _send_items(ip, port, protocol, items, pin, progress_cb) -> dict:
         if protocol in ("https", "http")
         else ["https", "http"]
     )
-    last_exc: Exception | None = None
+    errors: list[str] = []
     for proto in protocols:
+        _tlog(
+            f"send attempt {proto}://{ip}:{int(port or PORT)} "
+            f"files={len(items)}"
+        )
         try:
             _prepare_and_upload_many(
                 ip, int(port or PORT), proto, items, pin, progress_cb
             )
+            _tlog(f"send ok {proto}://{ip}:{int(port or PORT)}")
             return {
                 "sent": True,
                 "files": [name for _p, name in items],
                 "size": sum(p.stat().st_size for p, _n in items),
             }
-        except LocalSendError:
+        except LocalSendError as exc:
+            _tlog(f"send rejected {proto}://{ip}: {exc.code} {exc.message}")
             raise
         except (OSError, http.client.HTTPException) as exc:
-            last_exc = exc
+            errors.append(f"{proto}: {exc!r}")
+            _tlog(f"send failed {proto}://{ip}: {exc!r}")
             continue
+    detail = " | ".join(errors)
     raise LocalSendError(
         "unreachable",
         "به دستگاه مقصد وصل نشد؛ مطمئن شوید برنامه روی آن باز است "
-        f"و هر دو روی یک شبکه‌اند. ({last_exc})",
-    ) from last_exc
+        f"و هر دو روی یک شبکه‌اند. [{detail}]",
+    )
 
 
 def send_files(ip, port, protocol, paths, pin=None, progress_cb=None) -> dict:
@@ -996,6 +1217,10 @@ class _ReceiverHandler(BaseHTTPRequestHandler):
         state = self.server.state  # type: ignore[attr-defined]
         if path.endswith("/register"):
             info = self._read_json()
+            _tlog(
+                f"receiver register from {info.get('alias')}@"
+                f"{self.client_address[0]} protocol={info.get('protocol')}"
+            )
             disc = state.get("discover")
             if disc:
                 found, lock = disc
@@ -1006,6 +1231,7 @@ class _ReceiverHandler(BaseHTTPRequestHandler):
             self._json(200, own_info())
             return
         if path.endswith("/prepare-upload"):
+            _tlog(f"receiver prepare-upload from {self.client_address[0]}")
             self._prepare(state)
             return
         if path.endswith("/upload"):
@@ -1153,6 +1379,7 @@ def _announce_loop(state: dict) -> None:
             continue
         sock.settimeout(1.0)
         _send_announce(sock, ips)
+        _tlog(f"announce sent ips={ips} protocol={own_protocol()}")
         rejoin_at = time.time() + 30
         next_announce = time.time() + 5
         try:
@@ -1177,7 +1404,7 @@ def _announce_loop(state: dict) -> None:
                     info = json.loads(data)
                 except Exception:
                     continue
-                if not isinstance(info, dict) or info.get("fingerprint") == _fingerprint():
+                if not isinstance(info, dict) or _is_self(info):
                     continue
                 if not info.get("announce"):
                     continue
@@ -1212,8 +1439,16 @@ def _announce_loop(state: dict) -> None:
                         resp = conn.getresponse()
                         resp.read()
                         conn.close()
+                        _tlog(
+                            f"register answer to {addr[0]} via {proto} "
+                            f"status={resp.status}"
+                        )
                         break
-                    except Exception:
+                    except Exception as exc:
+                        _tlog(
+                            f"register answer to {addr[0]} via {proto} "
+                            f"failed: {exc!r}"
+                        )
                         continue
         finally:
             sock.close()
@@ -1229,7 +1464,8 @@ def start_receiver(ask_cb, progress_cb=None, done_cb=None,
         if _receiver is not None:
             return {"listening": True, "alias": get_alias(),
                     "ips": _local_ipv4s(), "interfaces": all_interfaces(),
-                    "port": PORT}
+                    "port": PORT,
+                    "protocol": _receiver.get("protocol", own_protocol())}
         if not default_dir:
             default_dir = str(Path.home() / "Downloads" / "OCR by Mori")
         state = {
@@ -1243,6 +1479,9 @@ def start_receiver(ask_cb, progress_cb=None, done_cb=None,
             "stop": threading.Event(),
         }
         server = ThreadingHTTPServer(("0.0.0.0", PORT), _ReceiverHandler)
+        protocol = _wrap_tls(server)
+        state["protocol"] = protocol
+        _tlog(f"receiver listening port={PORT} protocol={protocol}")
         server.daemon_threads = True
         server.state = state  # type: ignore[attr-defined]
         state["server"] = server
@@ -1251,7 +1490,7 @@ def start_receiver(ask_cb, progress_cb=None, done_cb=None,
     threading.Thread(target=_announce_loop, args=(state,), daemon=True).start()
     return {"listening": True, "alias": get_alias(),
             "ips": _local_ipv4s(), "interfaces": all_interfaces(),
-            "port": PORT}
+            "port": PORT, "protocol": state.get("protocol", own_protocol())}
 
 
 def receiver_status() -> dict:
@@ -1261,4 +1500,5 @@ def receiver_status() -> dict:
         "ips": _local_ipv4s(),
         "interfaces": all_interfaces(),
         "port": PORT,
+        "protocol": (_receiver or {}).get("protocol", own_protocol()),
     }

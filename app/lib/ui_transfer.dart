@@ -699,7 +699,9 @@ class _TransferDialogState extends State<_TransferDialog> {
                 ),
                 if (_message.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  Text(
+                  // Full error text, selectable for reporting —
+                  // never truncated (Mori 2026-12-15).
+                  SelectableText(
                     _message,
                     textAlign: TextAlign.center,
                     style: TextStyle(
