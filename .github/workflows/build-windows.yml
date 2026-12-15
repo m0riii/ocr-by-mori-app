@@ -70,6 +70,7 @@ jobs:
           Rename-Item 'dist/OCR by Mori/ocr_by_mori.exe' 'OCR by Mori.exe'
           Copy-Item 'backend/dist/ocr-backend/*' 'dist/OCR by Mori/' -Recurse -Force
           Copy-Item 'backend/ketab_models' 'dist/OCR by Mori/ketab_models' -Recurse -Force
+          Copy-Item 'updater' 'dist/OCR by Mori/updater' -Recurse -Force
           Compress-Archive -Path 'dist/OCR by Mori' -DestinationPath 'OCR-by-Mori-windows.zip'
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
