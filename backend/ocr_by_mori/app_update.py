@@ -52,6 +52,16 @@ BACKEND_EXE = "ocr-backend.exe"
 # running (old) version meant updater fixes only took effect one
 # version later (Mori, 2026-12-15: root-fix it).
 PAYLOAD_UPDATER_REL = Path("updater") / "apply-update.bat"
+# Strip Mark-of-the-Web (Zone.Identifier ADS) from the swapped-in
+# install so Windows SmartScreen does not prompt on first launch
+# after an in-app update (Mori had to tick Unblock by hand,
+# 2026-12-16). $env:INSTALL avoids quoting a path with spaces.
+UNBLOCK_LINE = (
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command '
+    '"Get-ChildItem -LiteralPath $env:INSTALL -Recurse -File '
+    '-ErrorAction SilentlyContinue | '
+    'Unblock-File -ErrorAction SilentlyContinue" >nul 2>&1'
+)
 _MAX_UNCOMPRESSED = 2 * 1024**3  # release zip is ~335 MB
 _MAX_MEMBERS = 20000
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+){1,3}$")
@@ -193,6 +203,21 @@ def _safe_extract(zip_path: Path, dest: Path) -> None:
                 shutil.copyfileobj(src, out, length=1024 * 256)
 
 
+def _strip_motw(root: Path) -> None:
+    """Remove Zone.Identifier ADS under root (Windows only, best
+    effort). Python extraction does not propagate the zip's
+    Mark-of-the-Web, but strip anyway in case staging ever comes
+    from an Explorer-extracted/manual zip."""
+    if sys.platform != "win32":
+        return
+    for path in root.rglob("*"):
+        if path.is_file():
+            try:
+                os.remove(f"{path}:Zone.Identifier")
+            except OSError:
+                pass
+
+
 def _find_payload(extracted: Path) -> Path:
     """Folder holding both exes (release zip wraps them in
     «OCR by Mori/», but tolerate a flat zip too)."""
@@ -227,6 +252,7 @@ def stage_zip_file(
     try:
         extracted = tmp / "extracted"
         _safe_extract(Path(zip_path), extracted)
+        _strip_motw(extracted)
         payload = _find_payload(extracted)
         manifest = {
             "version": v,
@@ -455,6 +481,9 @@ def write_updater_script(
         "goto swap_failed",
         ":swapped_new",
         'echo %DATE% %TIME% update applied >> "%LOG%"',
+        # Unblock (strip Zone.Identifier) before relaunch so
+        # SmartScreen does not prompt on the new install.
+        UNBLOCK_LINE,
         f'start "" /D "%INSTALL%" "%INSTALL%\\{APP_EXE}"',
         'rmdir /s /q "%STAGING%" >nul 2>&1',
         "goto cleanup",
@@ -554,6 +583,25 @@ def install_dir() -> Path | None:
     return None
 
 
+def updater_command(script: Path, args: list[str], log: Path) -> str:
+    """Single cmd.exe command line for launching the updater .bat.
+
+    Popen(["cmd", "/c", script, *args]) breaks when the script path
+    AND argument paths contain spaces (Mori: "OCR by Mori" in both):
+    Python quotes each, and cmd /c strips the outer pair of quotes
+    when the command line holds multiple quoted strings, mangling
+    the invocation so the .bat never starts (exit=1, no marker,
+    v0.9.3->v0.9.5). The fix is one string with doubled outer
+    quotes: cmd /c ""<script>" "<arg>" ..." — cmd strips only the
+    outer pair, leaving the inner quoting intact. stderr is
+    appended to the update log so a launch failure leaves evidence;
+    stdout stays on the visible console.
+    """
+    inner = subprocess.list2cmdline([str(script), *args])
+    inner += f" 2>>{subprocess.list2cmdline([str(log)])}"
+    return f'cmd /c "{inner}"'
+
+
 def launch_staged_install(app_pid: int) -> dict:
     """Start the updater and verify it actually started.
 
@@ -600,7 +648,7 @@ def launch_staged_install(app_pid: int) -> dict:
     )
     try:
         proc = subprocess.Popen(  # noqa: S603
-            ["cmd", "/c", str(script), *script_args],
+            updater_command(script, script_args, log),
             creationflags=flags,
             close_fds=True,
         )

@@ -148,6 +148,7 @@ def main() -> None:
         "wait_none",
         "move",
         "OCR by Mori.exe",
+        "Unblock-File",
         'rmdir /s /q "%STAGING%"',
     ]:
         assert needle in text, needle
@@ -203,7 +204,7 @@ def main() -> None:
         'taskkill /IM "OCR by Mori.exe" /F',
         'taskkill /IM "ocr-backend.exe" /F',
         "wait_none", "robocopy", ".backup", ".incoming",
-        "tasklist", "%~1", "%~7",
+        "tasklist", "%~1", "%~7", "Unblock-File",
     ]:
         assert needle in template, needle
     print("payload updater preference ok")
@@ -221,6 +222,21 @@ def main() -> None:
     assert source3 == "generated" and args3 == [], (source3, args3)
     assert "taskkill" in script3.read_text(encoding="utf-8")
     print("generated fallback ok")
+
+    # Launch quoting: script AND arg paths contain spaces, so the
+    # command must be one string with doubled outer quotes for
+    # cmd /c (list form was mangled, updater never started).
+    cmdline = app_update.updater_command(
+        Path(r"C:\Users\MojiX\AppData\Roaming\OCR by Mori\update\apply-update.bat"),
+        [r"C:\Users\MojiX\Downloads\OCR by Mori", "111", "run-1"],
+        Path(r"C:\Users\MojiX\AppData\Roaming\OCR by Mori\update\apply-update.log"),
+    )
+    assert cmdline == (
+        'cmd /c ""C:\\Users\\MojiX\\AppData\\Roaming\\OCR by Mori\\update\\apply-update.bat" '
+        '"C:\\Users\\MojiX\\Downloads\\OCR by Mori" 111 run-1 '
+        '2>>"C:\\Users\\MojiX\\AppData\\Roaming\\OCR by Mori\\update\\apply-update.log""'
+    ), cmdline
+    print("updater launch quoting ok")
 
     # Once running the staged version, status cleans it up (no loop).
     done = app_update.staged_status(current_version=VERSION)

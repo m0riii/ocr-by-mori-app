@@ -775,7 +775,7 @@ class Backend:
         saved = (self.settings.get("transfer_save_dir") or "").strip()
         if saved:
             return saved
-        return str(Path.home() / "Downloads" / "OCR by Mori")
+        return str(Path.home() / "Downloads" / "Documents OCR")
 
     def _transfer_ask(self, sender: dict, files: list) -> dict:
         """Block the receiver HTTP thread until the UI decides."""

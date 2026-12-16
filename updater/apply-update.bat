@@ -69,6 +69,8 @@ move "%BACKUP%" "%INSTALL%" >nul 2>&1
 goto swap_failed
 :swapped_new
 echo %DATE% %TIME% update applied >> "%LOG%"
+rem Strip Mark-of-the-Web so SmartScreen does not prompt.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath $env:INSTALL -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue" >nul 2>&1
 start "" /D "%INSTALL%" "%INSTALL%\OCR by Mori.exe"
 rmdir /s /q "%STAGING%" >nul 2>&1
 goto cleanup

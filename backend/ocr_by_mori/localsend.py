@@ -1501,7 +1501,7 @@ def start_receiver(ask_cb, progress_cb=None, done_cb=None,
                     "port": PORT,
                     "protocol": _receiver.get("protocol", own_protocol())}
         if not default_dir:
-            default_dir = str(Path.home() / "Downloads" / "OCR by Mori")
+            default_dir = str(Path.home() / "Downloads" / "Documents OCR")
         state = {
             "ask_cb": ask_cb,
             "progress_cb": progress_cb,
