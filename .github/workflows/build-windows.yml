@@ -31,7 +31,7 @@ jobs:
           Copy-Item app/lib/*.dart flutter_app/lib/ -Force
           Copy-Item app/pubspec.yaml flutter_app/pubspec.yaml -Force
           New-Item -ItemType Directory -Force -Path flutter_app/assets | Out-Null
-          foreach ($n in 'logo.png','logo_dark.png') {
+          foreach ($n in 'logo.png','logo_dark.png','qr_localsend_android.png','qr_localsend_ios.png') {
             $b64 = (Get-Content "app/assets/$n.b64" -Raw) -replace '\s',''
             [IO.File]::WriteAllBytes("flutter_app/assets/$n", [Convert]::FromBase64String($b64))
           }
