@@ -478,6 +478,19 @@ def write_updater_script(
     return script
 
 
+def _normalize_bat_crlf(data: bytes) -> bytes:
+    """Force CRLF line endings for a .bat script.
+
+    cmd.exe goto/call labels fail in LF-only batch files (v0.9.4's
+    shipped updater exited instantly: 'launch not verified exit=1').
+    Normalize whatever the payload carries so even an LF payload runs.
+    """
+    text = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    if not text.endswith(b"\n"):
+        text += b"\n"
+    return text.replace(b"\n", b"\r\n")
+
+
 def prepare_updater(
     *,
     payload_dir: Path,
@@ -508,7 +521,7 @@ def prepare_updater(
     # Sanity: a real updater, not a truncated/foreign file.
     if 200 < len(data) < 200_000 and b"updater started" in data:
         script = root / "apply-update.bat"
-        script.write_bytes(data)
+        script.write_bytes(_normalize_bat_crlf(data))
         args = [
             str(payload_dir),
             str(staging_dir),

@@ -169,14 +169,35 @@ def main() -> None:
         run_id="run-1",
     )
     assert source2 == "payload", source2
-    assert script2.read_bytes() == marker
+    assert script2.read_bytes() == marker + b"\r\n"
     assert args2[0] == str(payload) and args2[2].endswith("OCR by Mori")
     assert args2[4:] == ["111", "222", "run-1"], args2
-    # The shipped template in the repo carries the full swap logic.
-    template = (
+    # LF-only payload (v0.9.4 bug): cmd.exe labels die, so
+    # prepare_updater must normalize the copied script to CRLF.
+    lf_marker = b"@echo off\nrem updater started lf-marker\n" + b"x" * 300 + b"\n"
+    shipped.write_bytes(lf_marker)
+    script_lf, _args_lf, source_lf = app_update.prepare_updater(
+        payload_dir=payload,
+        staging_dir=Path(info["staging_dir"]),
+        install_dir=Path("C:/Users/Mori/OCR by Mori"),
+        app_pid=111,
+        backend_pid=222,
+        run_id="run-lf",
+    )
+    assert source_lf == "payload", source_lf
+    lf_out = script_lf.read_bytes()
+    assert lf_out.count(b"\n") == lf_out.count(b"\r\n") > 0, lf_out[:200]
+    assert b"lf-marker" in lf_out
+    print("payload updater CRLF normalization ok")
+
+    # The shipped template in the repo carries the full swap logic
+    # and CRLF endings throughout (no bare LF).
+    template_bytes = (
         Path(__file__).resolve().parent.parent
         / "updater" / "apply-update.bat"
-    ).read_bytes().decode("utf-8")
+    ).read_bytes()
+    assert template_bytes.count(b"\n") == template_bytes.count(b"\r\n") > 0
+    template = template_bytes.decode("utf-8")
     for needle in [
         "updater started", "cd /d %TEMP%",
         'taskkill /IM "OCR by Mori.exe" /F',
