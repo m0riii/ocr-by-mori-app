@@ -48,6 +48,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   late int _currentPage;
 
   bool get _isPdf => widget.filePath.toLowerCase().endsWith('.pdf');
+  bool get _isExcel => isExcelPath(widget.filePath);
 
   void _showSnack(String message, {bool error = false}) {
     _messengerKey.currentState?.showSnackBar(
@@ -550,7 +551,9 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                           Row(
                             children: [
                               Text(
-                                tr('page', {'n': fa(page)}),
+                                (p['label'] as String?)?.isNotEmpty == true
+                                    ? tr('sheet', {'name': p['label']})
+                                    : tr('page', {'n': fa(page)}),
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
@@ -607,8 +610,12 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                             ],
                           ),
                           const SizedBox(height: 6),
-                          _pagePreview(page),
-                          const SizedBox(height: 10),
+                          // Excel sheets have no page image; the
+                          // sheet text itself is the preview.
+                          if (!_isExcel) ...[
+                            _pagePreview(page),
+                            const SizedBox(height: 10),
+                          ],
                           Padding(
                             padding: const EdgeInsets.only(bottom: 18),
                             child: SelectableText.rich(

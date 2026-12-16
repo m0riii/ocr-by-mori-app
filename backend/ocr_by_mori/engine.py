@@ -7,6 +7,7 @@ the app's "copy text" action), saved next to the source PDF.
 
 from __future__ import annotations
 
+import datetime
 import shutil
 import tempfile
 import threading
@@ -186,21 +187,106 @@ def _embedded_texts_locked(pdfium, pdfium_c, pdf_path: Path) -> list[str] | None
         doc.close()
 
 
+EXCEL_SUFFIXES = {".xlsx", ".xlsm"}
+
+# Safety caps for huge workbooks: accounting sheets are far below
+# these; the cap only stops a pathological file eating all memory.
+_EXCEL_MAX_ROWS_PER_SHEET = 200_000
+_EXCEL_MAX_CELLS_PER_SHEET = 2_000_000
+
+
+def _cell_text(value) -> str:
+    """One Excel cell -> readable/searchable text ('' when empty)."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, datetime.datetime):
+        # Midnight dates read as a plain date, not 2026-12-15 00:00:00.
+        if value.time() == datetime.time.min:
+            return value.date().isoformat()
+        return value.strftime("%Y-%m-%d %H:%M")
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, float):
+        if value == int(value) and abs(value) < 1e15:
+            return str(int(value))
+        return repr(value)
+    return str(value).strip()
+
+
+def _excel_texts(
+    src: Path,
+    progress_cb: Callable[[int, int], None] | None = None,
+    status_cb: Callable[[str], None] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Excel workbook -> (sheet texts, sheet names).
+
+    Each sheet is one index 'page' (page number = sheet order).
+    Text is ready-made in Excel, so no OCR: cells are read directly
+    with openpyxl (read-only, cached formula values). Rows are
+    joined with newlines, cells with ' | ' so the text viewer keeps
+    the table readable. The sheet name heads its text, so searching
+    the sheet name finds it too.
+    """
+    from openpyxl import load_workbook
+
+    if status_cb:
+        status_cb("در حال خواندن فایل اکسل…")
+    wb = load_workbook(src, read_only=True, data_only=True)
+    try:
+        sheets = wb.worksheets
+        total = len(sheets)
+        if progress_cb:
+            progress_cb(0, total)
+        texts: list[str] = []
+        labels: list[str] = []
+        for i, ws in enumerate(sheets, start=1):
+            lines = [f"شیت: {ws.title}"]
+            cells = 0
+            for row_no, row in enumerate(ws.iter_rows(values_only=True)):
+                if row_no >= _EXCEL_MAX_ROWS_PER_SHEET:
+                    lines.append("… (ادامهٔ شیت به‌خاطر بزرگی ایندکس نشد)")
+                    break
+                values = [_cell_text(v) for v in row]
+                cells += len(values)
+                if cells > _EXCEL_MAX_CELLS_PER_SHEET:
+                    lines.append("… (ادامهٔ شیت به‌خاطر بزرگی ایندکس نشد)")
+                    break
+                while values and not values[-1]:
+                    values.pop()
+                if any(values):
+                    lines.append(" | ".join(values))
+            texts.append("\n".join(lines))
+            labels.append(ws.title)
+            if progress_cb:
+                progress_cb(i, total)
+        return texts, labels
+    finally:
+        wb.close()
+
+
 def extract_texts(
     src: Path,
     *,
     progress_cb: Callable[[int, int], None] | None = None,
     status_cb: Callable[[str], None] | None = None,
-) -> tuple[list[str], bool]:
-    """Per-page plain text of a PDF / page image.
+) -> tuple[list[str], bool, list[str] | None]:
+    """Per-page plain text of a PDF / page image / Excel workbook.
 
-    Returns (page_texts, used_ocr). Born-digital PDFs take the fast
-    embedded-text path (no model load); scans and images go through
-    Ketab OCR. `used_ocr` tells the caller which path was taken.
+    Returns (page_texts, used_ocr, page_labels). Born-digital PDFs
+    take the fast embedded-text path (no model load); scans and
+    images go through Ketab OCR; Excel sheets are read directly
+    (one sheet = one page, page_labels = sheet names, else None).
+    `used_ocr` tells the caller which path was taken.
     """
+    src = Path(src)
+    if src.suffix.lower() in EXCEL_SUFFIXES:
+        texts, labels = _excel_texts(src, progress_cb, status_cb)
+        return texts, False, labels
+
     from ketab_ocr.book import convert
 
-    src = Path(src)
     if src.suffix.lower() == ".pdf":
         try:
             embedded = _embedded_texts(src)
@@ -209,7 +295,7 @@ def extract_texts(
         if embedded is not None:
             if status_cb:
                 status_cb("متن آمادهٔ فایل خوانده شد")
-            return embedded, False
+            return embedded, False, None
 
     total = count_pdf_pages(src) if src.suffix.lower() == ".pdf" else 1
     if status_cb:
@@ -229,7 +315,7 @@ def extract_texts(
     tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-"))
     try:
         result = convert(src, tmp, title=src.stem, models=models, progress=_progress)
-        return [_page_text(p) for p in result.pages], True
+        return [_page_text(p) for p in result.pages], True, None
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -246,9 +332,11 @@ def convert_book(
     progress_cb(done_pages, total_pages); status_cb(persian status text).
     Raises on failure (caller shows the message).
     """
+    src = Path(src)
+    if src.suffix.lower() in EXCEL_SUFFIXES:
+        raise ValueError("فایل اکسل متن آماده دارد و نیازی به تبدیل ندارد.")
     from ketab_ocr.book import convert
 
-    src = Path(src)
     total = count_pdf_pages(src) if src.suffix.lower() == ".pdf" else 1
     if status_cb:
         status_cb("در حال آماده‌سازی موتور…")

@@ -25,6 +25,8 @@ from .search_index import SearchIndex, sha1_of
 
 SUPPORTED_SUFFIXES = {
     ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff",
+    # Excel: text is read directly (one sheet = one page), no OCR.
+    ".xlsx", ".xlsm",
 }
 
 # Rescan the folders for new/changed files at most this often (seconds).
@@ -203,7 +205,7 @@ class Indexer:
 
         try:
             st = Path(path).stat()
-            page_texts, used_ocr = engine.extract_texts(
+            page_texts, used_ocr, page_labels = engine.extract_texts(
                 Path(path),
                 progress_cb=_on_page,
                 status_cb=_on_stage,
@@ -212,6 +214,7 @@ class Indexer:
                 file_id,
                 page_texts,
                 sha1=sha1_of(path),
+                page_labels=page_labels,
             )
             applog.info(
                 "index",

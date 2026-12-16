@@ -248,8 +248,54 @@ def test_localsend() -> None:
         server.server_close()
 
 
+def test_excel() -> None:
+    """Excel: .xlsx sheets index as pages (sheet name = label) and
+    Persian cell text is searchable; numbers/dates stay readable."""
+    import datetime
+
+    try:
+        from openpyxl import Workbook
+    except ImportError:
+        print("excel: openpyxl missing locally, skipped")
+        return
+    from ocr_by_mori import engine
+    from ocr_by_mori.search_index import SearchIndex
+
+    tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-excel-"))
+    xlsx = tmp / "حسابداری.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "فروش"
+    ws.append(["نام مشتری", "مبلغ", "تاریخ"])
+    ws.append(["شرکت دومان", 1500000, datetime.date(2026, 12, 15)])
+    ws.append(["خانم رضایی", 2500.5, None])
+    ws2 = wb.create_sheet("انبار")
+    ws2.append(["کالا", "موجودی"])
+    ws2.append(["زونکن آبی", 42])
+    wb.create_sheet("خالی")
+    wb.save(xlsx)
+
+    texts, used_ocr, labels = engine.extract_texts(xlsx)
+    assert used_ocr is False and labels == ["فروش", "انبار", "خالی"], labels
+    assert "شرکت دومان | 1500000 | 2026-12-15" in texts[0], texts[0]
+    assert "2500.5" in texts[0], texts[0]
+    assert texts[2] == "شیت: خالی", texts[2]
+
+    idx = SearchIndex(tmp / "index.db")
+    fid = idx.register_file(str(xlsx), xlsx.stat().st_size, 1.0)
+    idx.store_indexed_text(fid, texts, page_labels=labels)
+    hits = idx.search("دومان")
+    assert len(hits) == 1 and hits[0]["page"] == 1, hits
+    assert hits[0]["sheet_label"] == "فروش", hits
+    hits = idx.search("زونکن")
+    assert hits and hits[0]["sheet_label"] == "انبار", hits
+    pages = idx.get_file_text(fid)
+    assert [pg["label"] for pg in pages] == labels, pages
+    print("excel ok")
+
 def main() -> int:
     test_keyword_search()
+    test_excel()
     test_page_preview()
     test_localsend()
     tmp = tempfile.mkdtemp(prefix="ocr-by-mori-smoke-")
@@ -288,7 +334,7 @@ def main() -> int:
             return msg["result"]
 
     ping = call("ping")
-    assert ping["app_version"] == "0.9.3", ping
+    assert ping["app_version"] == "0.9.4", ping
     assert ping["engine_version"] == "1.8.1", ping
     assert ping["model_version"] == "v10", ping
     print("ping ok:", ping["app_version"], ping["engine_version"], ping["model_version"])
@@ -357,7 +403,7 @@ def main() -> int:
     assert "===== app.log" in logs["text"], logs["text"][:200]
     assert "===== transfer.log" in logs["text"], logs["text"][:200]
     assert "===== apply-update.log" in logs["text"], logs["text"][:200]
-    assert "backend start version=0.9.3" in logs["text"], logs["text"][:500]
+    assert "backend start version=0.9.4" in logs["text"], logs["text"][:500]
     assert (Path(tmp) / "app.log").is_file()
     cleared = call("clear_logs")
     assert cleared["cleared"] is True, cleared

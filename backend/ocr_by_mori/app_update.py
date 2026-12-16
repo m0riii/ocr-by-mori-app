@@ -427,7 +427,7 @@ def write_updater_script(
         "if errorlevel 1 goto none_running",
         ":still_running",
         "set /a TRIES+=1",
-        "if %TRIES% GEQ 30 goto none_running",
+        "if %TRIES% GEQ 30 goto swap_failed",
         f'taskkill /IM "{APP_EXE}" /F >nul 2>&1',
         f'taskkill /IM "{BACKEND_EXE}" /F >nul 2>&1',
         "timeout /t 1 /nobreak >nul",

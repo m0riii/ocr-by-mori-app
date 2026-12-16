@@ -512,10 +512,17 @@ class Backend:
             pages = self.index.get_file_text(file_id)
         if row is None:
             raise ValueError("file not found")
+        # Excel sheet text is table rows: reflow would glue them into
+        # one paragraph, so it is returned exactly as indexed.
+        is_excel = Path(row["path"]).suffix.lower() in engine.EXCEL_SUFFIXES
         return {
             "file": dict(row),
             "pages": [
-                {"page": pg["page"], "text": reflow_text(pg["text"])}
+                {
+                    "page": pg["page"],
+                    "label": pg.get("label"),
+                    "text": pg["text"] if is_excel else reflow_text(pg["text"]),
+                }
                 for pg in pages
             ],
         }
@@ -630,6 +637,8 @@ class Backend:
             raise ValueError("تبدیل دیگری در حال انجام است.")
         if not src.exists():
             raise ValueError("فایل پیدا نشد.")
+        if src.suffix.lower() in engine.EXCEL_SUFFIXES:
+            return self._index_excel_file(src)
         self._converting = True
         try:
             result = engine.convert_book(
@@ -682,6 +691,32 @@ class Backend:
         return done
 
     cmd_convert_file._async = True  # type: ignore[attr-defined]
+
+    def _index_excel_file(self, src: Path) -> dict:
+        """Dropped/picked Excel file: index its sheets directly (the
+        text is ready-made, there is nothing to OCR-convert)."""
+        self.emit("convert_status", {"text": "در حال خواندن فایل اکسل…"})
+        texts, _used_ocr, labels = engine.extract_texts(
+            src,
+            progress_cb=lambda done, total: self.emit(
+                "convert_progress", {"done": done, "total": total}
+            ),
+        )
+        st = src.stat()
+        with self._index_lock:
+            file_id = self.index.register_file(
+                str(src), st.st_size, st.st_mtime, src.stem
+            )
+            self.index.store_indexed_text(
+                file_id, texts, sha1=sha1_of(src), page_labels=labels
+            )
+            row = self.index.file_row(str(src))
+        applog.info(
+            "index", f"indexed excel {src} sheets={len(texts)}"
+        )
+        done = {"book": row}
+        self.emit("convert_done", done)
+        return done
 
     # LocalSend: send a file (or one PDF page) to a LAN device
     def cmd_localsend_discover(self, p: dict) -> dict:

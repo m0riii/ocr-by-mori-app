@@ -660,17 +660,47 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                     // ---- app log ----
                     _section(tr('logSection')),
                     _line(tr('logHint'), size: 13),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: FilledButton(
-                        onPressed: () => _showLogDialog(
-                          context,
-                          widget.backend,
-                          t,
-                          widget.showError,
+                    Row(
+                      children: [
+                        FilledButton(
+                          onPressed: () => _showLogDialog(
+                            context,
+                            widget.backend,
+                            t,
+                            widget.showError,
+                          ),
+                          child: Text(tr('viewLog')),
                         ),
-                        child: Text(tr('viewLog')),
-                      ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: () async {
+                            // Mailto with version + log tail so Mori
+                            // sees exactly where it broke. Cap body
+                            // length: mailto URLs break when huge.
+                            var body =
+                                'OCR by Mori v${widget.ping['app_version']}\n\n';
+                            try {
+                              final r = await widget.backend
+                                  .call('get_logs', {'lines': 200});
+                              body += '${r['text'] ?? ''}';
+                            } catch (_) {}
+                            if (body.length > 6000) {
+                              body = body.substring(body.length - 6000);
+                            }
+                            final url = Uri(
+                              scheme: 'mailto',
+                              path: '${widget.ping['support_email']}',
+                              queryParameters: {
+                                'subject': tr('logEmailSubject'),
+                                'body': body,
+                              },
+                            ).toString();
+                            await widget.backend
+                                .call('open_url', {'url': url});
+                          },
+                          child: Text(tr('sendLogToDev')),
+                        ),
+                      ],
                     ),
                     // ---- support & developer ----
                     _section(tr('supportSection')),

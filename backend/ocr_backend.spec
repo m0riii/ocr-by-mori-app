@@ -23,6 +23,9 @@ binaries += tmp_ret[1]
 tmp_ret = collect_all("cryptography")
 datas += tmp_ret[0]
 binaries += tmp_ret[1]
+tmp_ret = collect_all("openpyxl")
+datas += tmp_ret[0]
+binaries += tmp_ret[1]
 
 hiddenimports = [
     "ketab_ocr",
@@ -57,6 +60,8 @@ hiddenimports = [
     "cryptography",
     "cryptography.hazmat.primitives.asymmetric.rsa",
     "cryptography.x509",
+    "openpyxl",
+    "openpyxl.cell._writer",
 ]
 
 a = Analysis(

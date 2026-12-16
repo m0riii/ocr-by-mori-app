@@ -238,11 +238,23 @@ def _tls() -> dict | None:
                 return None
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(str(cert_pem), str(key_pem))
+            # Receiver deliberately does NOT request a client cert:
+            # Python ssl CERT_OPTIONAL rejects a peer's unknown
+            # self-signed cert (TLSV1_ALERT_UNKNOWN_CA, verified in
+            # loopback test), which would break phone -> PC. Peer
+            # identity is the fingerprint in its info payload.
+            ctx.verify_mode = ssl.CERT_NONE
+            # Client context: present the same cert when connecting
+            # OUT. Without it LocalSend (iOS) aborts the handshake
+            # with TLSV13_ALERT_CERTIFICATE_REQUIRED (Mori's 0.9.3 log).
+            client_ctx = ssl._create_unverified_context()  # noqa: S323
+            client_ctx.load_cert_chain(str(cert_pem), str(key_pem))
             _tls_identity = {
                 "cert": cert_pem,
                 "key": key_pem,
                 "fingerprint": fingerprint,
                 "context": ctx,
+                "client_context": client_ctx,
             }
             _tlog(f"TLS identity ready fingerprint={fingerprint[:16]}…")
             return _tls_identity
@@ -748,7 +760,8 @@ def _connect(ip: str, port: int, protocol: str, timeout: float = 10.0):
     source = _source_for(ip)
     source_address = (source, 0) if source else None
     if protocol == "https":
-        ctx = ssl._create_unverified_context()  # noqa: S323 - LAN self-signed
+        identity = _tls()
+        ctx = identity["client_context"] if identity else ssl._create_unverified_context()  # noqa: S323 - LAN self-signed, mTLS client cert
         return http.client.HTTPSConnection(
             ip, port, timeout=timeout, context=ctx,
             source_address=source_address,
@@ -1246,14 +1259,22 @@ class _ReceiverHandler(BaseHTTPRequestHandler):
         body = self._read_json()
         info = body.get("info") or {}
         files_in = body.get("files") or {}
+        if not isinstance(files_in, dict):
+            self._json(400, {"error": "bad files"})
+            return
         files = []
         for fid, meta in files_in.items():
             if not isinstance(meta, dict):
                 continue
+            try:
+                size = max(0, int(meta.get("size") or 0))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "bad size"})
+                return
             files.append({
                 "id": str(meta.get("id") or fid),
                 "fileName": _safe_name(meta.get("fileName") or "file"),
-                "size": int(meta.get("size") or 0),
+                "size": size,
                 "fileType": str(meta.get("fileType") or ""),
             })
         if not files:
@@ -1335,8 +1356,16 @@ class _ReceiverHandler(BaseHTTPRequestHandler):
                     if state["progress_cb"]:
                         state["progress_cb"](received, total, meta["fileName"])
         except OSError as exc:
+            dest.unlink(missing_ok=True)
             self._json(500, {"error": str(exc)})
-            self._finish(state, session_id)
+            self._cancel(state, session_id)
+            return
+        expected = int(self.headers.get("Content-Length") or meta["size"])
+        if written != expected or (meta["size"] and written != meta["size"]):
+            dest.unlink(missing_ok=True)
+            _tlog(f"upload incomplete {meta['fileName']}: {written}/{expected}")
+            self._json(500, {"error": "incomplete upload"})
+            self._cancel(state, session_id)
             return
         if state["done_cb"]:
             state["done_cb"]({
@@ -1347,6 +1376,11 @@ class _ReceiverHandler(BaseHTTPRequestHandler):
             })
         self._json(200, {})
         self._finish(state, session_id)
+
+    def _cancel(self, state: dict, session_id: str) -> None:
+        with state["lock"]:
+            state["sessions"].pop(session_id, None)
+            state["busy"] = False
 
     def _finish(self, state: dict, session_id: str) -> None:
         with state["lock"]:

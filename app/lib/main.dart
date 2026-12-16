@@ -41,6 +41,12 @@ String fa(Object? value) => L10n.en
         (m) => '۰۱۲۳۴۵۶۷۸۹'[int.parse(m.group(0)!)],
       );
 
+/// Excel workbooks are indexed per sheet (sheet = page, no preview).
+bool isExcelPath(Object? path) {
+  final p = '${path ?? ''}'.toLowerCase();
+  return p.endsWith('.xlsx') || p.endsWith('.xlsm');
+}
+
 /// Lightweight in-file localisation: fa (default, RTL) / en (LTR).
 /// [lang] is set from persisted settings at boot and by the Settings
 /// language selector; the whole app rebuilds on switch, no restart.
@@ -91,6 +97,8 @@ class L10n {
     'archiveEmpty':
         'هنوز فایلی نمایه نشده است.\nپوشهٔ منبع را اضافه کنید، یا یک فایل PDF را روی پنجره رها کنید.',
     'pages': '{n} صفحه',
+    'sheets': '{n} شیت',
+    'sheet': 'شیت: {name}',
     'indexing': 'در حال نمایه‌سازی…',
     'indexError': 'خطا در نمایه‌سازی',
     'indexPending': 'در انتظار نمایه‌سازی',
@@ -239,9 +247,12 @@ class L10n {
     'whatsNew092':
         '⇄ بهتر شدن پیدا کردن دستگاه‌ها توی شبکه داخلی\n🛠 رفع باگ‌های جزئی',
     'whatsNew093': '🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
+    'whatsNew094': '⇄ درست شدن ارسال فایل به گوشی\n📊 جستجو توی فایل‌های اکسل\n🛠 رفع باگ‌های جزئی',
     'languageSection': 'زبان / Language',
     'logSection': 'لاگ برنامه',
-    'logHint': 'اگه برنامه جایی گیر کرد، این لاگ نشون می‌ده کجا و چرا.',
+    'logHint': 'اگه هنگ کرد و خطا دیدی بفرست واسه برنامه‌نویس',
+    'sendLogToDev': 'ارسال به برنامه‌نویس',
+    'logEmailSubject': 'لاگ OCR by Mori',
     'viewLog': 'دیدن لاگ',
     'copyLog': 'کپی لاگ',
     'logCopied': 'لاگ کپی شد ✓',
@@ -287,6 +298,8 @@ class L10n {
     'archiveEmpty':
         'No files indexed yet.\nAdd a source folder, or drop a PDF file onto the window.',
     'pages': '{n} pages',
+    'sheets': '{n} sheets',
+    'sheet': 'Sheet: {name}',
     'indexing': 'Indexing…',
     'indexError': 'Indexing error',
     'indexPending': 'Waiting to be indexed',
@@ -433,9 +446,12 @@ class L10n {
     'whatsNew092':
         '⇄ Better device discovery on the local network\n🛠 Minor bug fixes',
     'whatsNew093': '🛠 Minor bug fixes and a smoother app',
+    'whatsNew094': '⇄ Fixed sending files to your phone\n📊 Search inside Excel files\n🛠 Minor bug fixes',
     'languageSection': 'زبان / Language',
     'logSection': 'App log',
-    'logHint': 'If the app gets stuck somewhere, this log shows where and why.',
+    'logHint': 'If it hangs or you see an error, send it to the developer',
+    'sendLogToDev': 'Send to developer',
+    'logEmailSubject': 'OCR by Mori log',
     'viewLog': 'View log',
     'copyLog': 'Copy log',
     'logCopied': 'Log copied ✓',

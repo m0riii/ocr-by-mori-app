@@ -392,6 +392,8 @@ class _OcrAppState extends State<OcrApp> {
         'bmp',
         'tif',
         'tiff',
+        'xlsx',
+        'xlsm',
       ],
     );
     final path = picked?.files.single.path;
@@ -1106,7 +1108,9 @@ class _OcrAppState extends State<OcrApp> {
         final row = _archiveFiles[i];
         final status = row['status'];
         final sub = switch (status) {
-          'done' => tr('pages', {'n': fa(row['pages'] ?? 0)}),
+          'done' => tr(isExcelPath(row['path']) ? 'sheets' : 'pages', {
+            'n': fa(row['pages'] ?? 0),
+          }),
           'indexing' => tr('indexing'),
           'error' => tr('indexError'),
           _ => tr('indexPending'),
@@ -1161,7 +1165,9 @@ class _OcrAppState extends State<OcrApp> {
   Widget _selectedBar(Map<String, dynamic> book) {
     final status = book['status'];
     final info = switch (status) {
-      'done' => tr('pages', {'n': fa(book['pages'] ?? 0)}),
+      'done' => tr(isExcelPath(book['path']) ? 'sheets' : 'pages', {
+        'n': fa(book['pages'] ?? 0),
+      }),
       'indexing' => tr('indexing'),
       'error' => tr('errorPrefix', {
         'e': '${book['error'] ?? ''}'.substring(

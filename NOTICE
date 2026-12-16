@@ -19,6 +19,7 @@ own license:
   Version 2.0.
 - cryptography (LocalSend TLS certificate), licensed under the
   Apache License, Version 2.0 / BSD 3-Clause License.
+- openpyxl (Excel sheet reading), licensed under the MIT License.
 - SQLite (search index), released into the public domain.
 - Vazirmatn font, licensed under the SIL Open Font License 1.1.
 - Archivo Black font, licensed under the SIL Open Font License 1.1.

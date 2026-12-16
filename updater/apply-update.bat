@@ -41,7 +41,7 @@ tasklist /FI "IMAGENAME eq ocr-backend.exe" /NH 2>nul | find /I "ocr-backend.exe
 if errorlevel 1 goto none_running
 :still_running
 set /a TRIES+=1
-if %TRIES% GEQ 30 goto none_running
+if %TRIES% GEQ 30 goto swap_failed
 taskkill /IM "OCR by Mori.exe" /F >nul 2>&1
 taskkill /IM "ocr-backend.exe" /F >nul 2>&1
 timeout /t 1 /nobreak >nul
