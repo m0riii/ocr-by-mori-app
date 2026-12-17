@@ -51,7 +51,10 @@ BACKEND_EXE = "ocr-backend.exe"
 # version's updater performs the swap. Generating the script from the
 # running (old) version meant updater fixes only took effect one
 # version later (Mori, 2026-12-15: root-fix it).
-PAYLOAD_UPDATER_REL = Path("updater") / "apply-update.bat"
+PAYLOAD_UPDATER_REL = Path("engine") / "updater" / "apply-update.bat"
+# Pre-0.9.7 payloads shipped updater/ at the payload root.
+LEGACY_PAYLOAD_UPDATER_REL = Path("updater") / "apply-update.bat"
+BACKEND_REL = Path("engine") / BACKEND_EXE
 # Strip Mark-of-the-Web (Zone.Identifier ADS) from the swapped-in
 # install so Windows SmartScreen does not prompt on first launch
 # after an in-app update (Mori had to tick Unblock by hand,
@@ -133,7 +136,9 @@ def _staged_ok(version: str) -> dict | None:
         payload.relative_to((update_root() / version).resolve())
     except ValueError:
         return None
-    if not (payload / APP_EXE).is_file() or not (payload / BACKEND_EXE).is_file():
+    if not (payload / APP_EXE).is_file() or not (
+        (payload / BACKEND_REL).is_file() or (payload / BACKEND_EXE).is_file()
+    ):
         return None
     return {
         "staged": True,
@@ -224,7 +229,9 @@ def _find_payload(extracted: Path) -> Path:
     candidates = [extracted, extracted / "OCR by Mori"]
     candidates += [p for p in extracted.iterdir() if p.is_dir()]
     for cand in candidates:
-        if (cand / APP_EXE).is_file() and (cand / BACKEND_EXE).is_file():
+        if (cand / APP_EXE).is_file() and (
+            (cand / BACKEND_REL).is_file() or (cand / BACKEND_EXE).is_file()
+        ):
             return cand
     raise AppUpdateError(
         "فایل به‌روزرسانی معتبر نیست؛ فایل‌های برنامه داخل آن پیدا نشد."
@@ -543,6 +550,8 @@ def prepare_updater(
     (root / "apply-update.ps1").unlink(missing_ok=True)
     log = root / "apply-update.log"
     candidate = Path(payload_dir) / PAYLOAD_UPDATER_REL
+    if not candidate.is_file():
+        candidate = Path(payload_dir) / LEGACY_PAYLOAD_UPDATER_REL
     try:
         data = candidate.read_bytes()
     except OSError:

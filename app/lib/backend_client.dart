@@ -1,6 +1,7 @@
 /// JSON-lines client for the Python backend sidecar (backend_main.py).
 ///
-/// Release layout: ocr-backend.exe sits next to the Flutter exe.
+/// Release layout (v0.9.7+): engine/ocr-backend.exe beside the
+/// Flutter exe; old layout (backend beside exe) still accepted.
 /// Dev fallback: `python backend/backend_main.py` found by walking up
 /// from the working directory / exe directory, or OCR_BACKEND_CMD.
 import 'dart:async';
@@ -47,9 +48,11 @@ class BackendClient {
   (String, List<String>) _findBackend() {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final sep = Platform.pathSeparator;
-    final bundled = File('$exeDir${sep}ocr-backend.exe');
-    if (Platform.isWindows && bundled.existsSync()) {
-      return (bundled.path, const <String>[]);
+    for (final rel in ['engine${sep}ocr-backend.exe', 'ocr-backend.exe']) {
+      final bundled = File('$exeDir$sep$rel');
+      if (Platform.isWindows && bundled.existsSync()) {
+        return (bundled.path, const <String>[]);
+      }
     }
     final override = Platform.environment['OCR_BACKEND_CMD'];
     if (override != null && override.isNotEmpty) {
@@ -70,7 +73,7 @@ class BackendClient {
       }
     }
     // Last resort: hope it is on PATH / beside us anyway.
-    return ('$exeDir${sep}ocr-backend.exe', const <String>[]);
+    return ('$exeDir${sep}engine${sep}ocr-backend.exe', const <String>[]);
   }
 
   void _onLine(String line) {

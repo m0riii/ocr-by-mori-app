@@ -29,16 +29,17 @@ def app_data_dir() -> Path:
 def resource_base() -> Path:
     """Directory holding bundled read-only resources (fonts, models).
 
-    Inside a PyInstaller build this is sys._MEIPASS; the v0.6 layout
-    also ships ketab_models/ next to the Flutter exe (the backend exe
-    sits beside it), so the executable's own folder is checked too.
+    Inside a PyInstaller build this is sys._MEIPASS; v0.9.7+ ships
+    ketab_models/ inside engine/ next to the backend exe, older
+    layouts had it next to the Flutter exe — all are checked.
     When running from source it is the backend/ folder (one level
     above this file's package).
     """
     if getattr(sys, "frozen", False):
         exe_dir = Path(sys.executable).resolve().parent
-        if (exe_dir / "ketab_models").is_dir():
-            return exe_dir
+        for cand in (exe_dir, exe_dir / "engine", exe_dir.parent):
+            if (cand / "ketab_models").is_dir():
+                return cand
         if hasattr(sys, "_MEIPASS"):
             return Path(sys._MEIPASS)
         return exe_dir
