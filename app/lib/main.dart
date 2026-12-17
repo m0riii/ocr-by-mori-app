@@ -256,6 +256,8 @@ class L10n {
     'whatsNew096': '🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
     'whatsNew097':
         '🗂 نمایش متن با چیدمان اصلی فایل\n🔑 فعال‌سازی یک‌ساله بعد از ۳۰ روز رایگان\n🛠 رفع باگ‌های جزئی',
+    'whatsNew100':
+        '🎉 نسخهٔ رسمی ۱٫۰\n🗂 نمایش متن با چیدمان اصلی فایل\n🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
     'layoutView': 'چیدمان اصلی',
     'plainView': 'متن ساده',
     'layoutLoading': 'در حال ساخت چیدمان این صفحه…',
@@ -480,6 +482,8 @@ class L10n {
     'whatsNew096': '🛠 Minor bug fixes and a smoother app',
     'whatsNew097':
         '🗂 Text view with the original file layout\n🔑 One-year activation after 30 free days\n🛠 Minor bug fixes',
+    'whatsNew100':
+        '🎉 Official version 1.0\n🗂 Text view with the original file layout\n🛠 Minor bug fixes and a smoother app',
     'layoutView': 'Original layout',
     'plainView': 'Plain text',
     'layoutLoading': 'Building this page layout…',
