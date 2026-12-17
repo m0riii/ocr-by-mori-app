@@ -25,7 +25,7 @@ class _TextViewerDialog extends StatefulWidget {
     required this.query,
     required this.onOpenFile,
     this.onSendFile,
-    this.layoutMode = true,
+    this.layoutMode = false,
   });
   @override
   State<_TextViewerDialog> createState() => _TextViewerDialogState();
@@ -767,7 +767,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                   unawaited(
                     widget.backend.call('set_settings', {
                       'patch': {
-                        'text_view_mode': sel.first ? 'layout' : 'plain',
+                        'text_view_mode_v2': sel.first ? 'layout' : 'plain',
                       },
                     }).catchError((_) => <String, dynamic>{}),
                   );

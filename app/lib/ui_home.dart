@@ -1378,7 +1378,7 @@ class _OcrAppState extends State<OcrApp> {
         pages: pages,
         initialPage: page,
         query: query,
-        layoutMode: _settings['text_view_mode'] != 'plain',
+        layoutMode: _settings['text_view_mode_v2'] == 'layout',
         // Opens the page currently visible in the viewer, not the
         // page the viewer was first opened at.
         onOpenFile: (visiblePage) => unawaited(
