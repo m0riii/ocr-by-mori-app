@@ -19,6 +19,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+from .layout import decode_layout, encode_layout
 from .paths import app_data_dir
 
 SCHEMA = """
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS page_text (
     file_id INTEGER NOT NULL,
     page INTEGER NOT NULL,
     text TEXT NOT NULL,
+    label TEXT,
+    layout BLOB,
     PRIMARY KEY (file_id, page)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
@@ -114,6 +117,17 @@ class SearchIndex:
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        # v0.9.4: Excel sheet names live in page_text.label; add the
+        # column to indexes created before it existed.
+        cols = {
+            r[1] for r in self.conn.execute("PRAGMA table_info(page_text)")
+        }
+        if "label" not in cols:
+            self.conn.execute("ALTER TABLE page_text ADD COLUMN label TEXT")
+        if "layout" not in cols:
+            # v0.9.7 layout-preserving view; old rows stay NULL and
+            # the viewer falls back to plain text (no forced reindex).
+            self.conn.execute("ALTER TABLE page_text ADD COLUMN layout BLOB")
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.commit()
 
@@ -187,6 +201,8 @@ class SearchIndex:
         *,
         sha1: str | None = None,
         outputs: dict | None = None,
+        page_labels: list[str] | None = None,
+        page_layouts: list | None = None,
     ) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM fts WHERE file_id = ?", (file_id,))
@@ -196,9 +212,20 @@ class SearchIndex:
             for i, text in enumerate(page_texts, start=1):
                 if not text.strip():
                     continue
+                label = (
+                    page_labels[i - 1]
+                    if page_labels and i - 1 < len(page_labels)
+                    else None
+                )
+                page_layout = (
+                    page_layouts[i - 1]
+                    if page_layouts and i - 1 < len(page_layouts)
+                    else None
+                )
                 self.conn.execute(
-                    "INSERT INTO page_text (file_id, page, text) VALUES (?, ?, ?)",
-                    (file_id, i, text),
+                    "INSERT INTO page_text (file_id, page, text, label, layout) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (file_id, i, text, label, encode_layout(page_layout)),
                 )
                 self.conn.execute(
                     "INSERT INTO fts (file_id, page, text) VALUES (?, ?, ?)",
@@ -263,10 +290,16 @@ class SearchIndex:
 
     def get_file_text(self, file_id: int) -> list[dict]:
         rows = self.conn.execute(
-            "SELECT page, text FROM page_text WHERE file_id=? ORDER BY page",
+            "SELECT page, text, label, layout FROM page_text "
+            "WHERE file_id=? ORDER BY page",
             (file_id,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["layout"] = decode_layout(d.pop("layout", None))
+            out.append(d)
+        return out
 
     # ---------- search history (v0.4) ----------
     def record_search(self, query: str, result_count: int) -> None:
@@ -314,8 +347,11 @@ class SearchIndex:
             return []
         sql = """
             SELECT f.id AS file_id, f.path, f.title, f.pages, s.page,
+                   pt.label AS sheet_label,
                    snippet(fts, 2, char(1), char(2), '…', 16) AS snippet
             FROM fts s JOIN files f ON f.id = s.file_id
+            LEFT JOIN page_text pt
+              ON pt.file_id = s.file_id AND pt.page = s.page
             WHERE fts MATCH ?
             ORDER BY rank
             LIMIT ?
@@ -355,8 +391,11 @@ class SearchIndex:
         match_any = " OR ".join(f"({g})" for g in groups)
         sql = f"""
             SELECT f.id AS file_id, f.path, f.title, f.pages, s.page,
+                   pt.label AS sheet_label,
                    snippet(fts, 2, char(1), char(2), '…', 16) AS snippet
             FROM fts s JOIN files f ON f.id = s.file_id
+            LEFT JOIN page_text pt
+              ON pt.file_id = s.file_id AND pt.page = s.page
             WHERE fts MATCH ? AND s.file_id IN ({placeholders})
             ORDER BY rank
             LIMIT ?

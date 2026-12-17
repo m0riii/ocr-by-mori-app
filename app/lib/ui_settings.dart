@@ -702,6 +702,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                         ),
                       ],
                     ),
+                    // ---- license (v0.9.7) ----
+                    _section(tr('licenseSection')),
+                    _LicenseSection(backend: widget.backend, tokens: t),
                     // ---- support & developer ----
                     _section(tr('supportSection')),
                     Row(
@@ -740,6 +743,122 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+/// License status + HWID + .lic install (v0.9.7). Trial 30 days,
+/// then the user emails the device code and installs the one-year
+/// activation file Mori sends back. Fully offline check.
+class _LicenseSection extends StatefulWidget {
+  final BackendClient backend;
+  final Tokens tokens;
+  const _LicenseSection({required this.backend, required this.tokens});
+  @override
+  State<_LicenseSection> createState() => _LicenseSectionState();
+}
+
+class _LicenseSectionState extends State<_LicenseSection> {
+  Map<String, dynamic> _status = {};
+  String _note = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final r = await widget.backend.call('license_status');
+      if (mounted) setState(() => _status = r);
+    } catch (_) {}
+  }
+
+  String get _line {
+    final days = fa(_status['days_left'] ?? 0);
+    return switch ('${_status['status']}') {
+      'trial' => tr('licenseTrial', {'n': days}),
+      'active' => tr('licenseActive', {'n': days}),
+      'grace' => tr('licenseGrace', {'n': days}),
+      _ => tr('licenseExpired'),
+    };
+  }
+
+  Future<void> _install() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['lic'],
+      lockParentWindow: true,
+    );
+    final path = picked?.files.single.path;
+    if (path == null) return;
+    try {
+      final r = await widget.backend.call('license_install', {'path': path});
+      if (!mounted) return;
+      setState(() {
+        _status = r;
+        _note = r['installed'] == true
+            ? tr('licenseInstalled')
+            : tr('licenseFailed');
+      });
+    } catch (_) {
+      if (mounted) setState(() => _note = tr('licenseFailed'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final hwid = '${_status['hwid'] ?? ''}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(_line, style: TextStyle(fontSize: 14, color: t.textBody)),
+        if (_status['warning'] != null)
+          Text(
+            tr('licenseWarn', {'n': fa(_status['warning'])}),
+            style: const TextStyle(fontSize: 13, color: Colors.orange),
+          ),
+        const SizedBox(height: 6),
+        Text(
+          tr('licenseHwid'),
+          style: TextStyle(fontSize: 13, color: t.textMuted),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: SelectableText(
+                  hwid,
+                  style: TextStyle(fontSize: 14, color: t.textBody),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: hwid.isEmpty
+                  ? null
+                  : () => Clipboard.setData(ClipboardData(text: hwid)),
+              child: Text(tr('copyHwid')),
+            ),
+          ],
+        ),
+        Text(
+          '${tr('licenseEmailHint')} ${_status['support_email'] ?? ''}',
+          style: TextStyle(fontSize: 13, color: t.textMuted),
+        ),
+        const SizedBox(height: 6),
+        FilledButton(
+          onPressed: _install,
+          child: Text(tr('licenseInstall')),
+        ),
+        if (_note.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(_note, style: TextStyle(fontSize: 13, color: t.textBody)),
+        ],
+      ],
     );
   }
 }

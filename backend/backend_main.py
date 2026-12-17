@@ -39,7 +39,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ocr_by_mori import APP_VERSION, ENGINE_VERSION, MODEL_VERSION, REPO, SUPPORT_EMAIL
 from ocr_by_mori import archive as archive_store
-from ocr_by_mori import app_update, applog, engine, engine_update, localsend, updater
+from ocr_by_mori import (
+    app_update,
+    applog,
+    engine,
+    engine_update,
+    license_lock,
+    localsend,
+    updater,
+)
 from ocr_by_mori.indexer import Indexer
 from ocr_by_mori.paths import app_data_dir, load_settings, save_settings
 from ocr_by_mori.search_index import SearchIndex, sha1_of
@@ -369,6 +377,7 @@ class Backend:
             "support_email": SUPPORT_EMAIL,
             "repo": REPO,
             "engine_note": self._engine_note(),
+            "license": license_lock.license_status(),
         }
 
     def _engine_note(self) -> str | None:
@@ -415,6 +424,7 @@ class Backend:
             "transfer_save_asked",
             "last_seen_version",
             "engine_models_version",
+            "text_view_mode",
         ):
             if key in patch:
                 if key == "github_token" and not patch[key]:
@@ -522,6 +532,7 @@ class Backend:
                     "page": pg["page"],
                     "label": pg.get("label"),
                     "text": pg["text"] if is_excel else reflow_text(pg["text"]),
+                    "layout": pg.get("layout"),
                 }
                 for pg in pages
             ],
@@ -675,6 +686,7 @@ class Backend:
             idx.store_indexed_text(
                 file_id,
                 result.get("page_texts") or [],
+                page_layouts=result.get("page_layouts"),
                 sha1=sha1_of(result["source"]),
                 outputs={
                     "epub": result["epub"],
@@ -696,7 +708,7 @@ class Backend:
         """Dropped/picked Excel file: index its sheets directly (the
         text is ready-made, there is nothing to OCR-convert)."""
         self.emit("convert_status", {"text": "در حال خواندن فایل اکسل…"})
-        texts, _used_ocr, labels = engine.extract_texts(
+        texts, _used_ocr, labels, layouts = engine.extract_with_layout(
             src,
             progress_cb=lambda done, total: self.emit(
                 "convert_progress", {"done": done, "total": total}
@@ -708,7 +720,8 @@ class Backend:
                 str(src), st.st_size, st.st_mtime, src.stem
             )
             self.index.store_indexed_text(
-                file_id, texts, sha1=sha1_of(src), page_labels=labels
+                file_id, texts, sha1=sha1_of(src), page_labels=labels,
+                page_layouts=layouts,
             )
             row = self.index.file_row(str(src))
         applog.info(
@@ -1078,6 +1091,22 @@ class Backend:
 
     def cmd_clear_logs(self, _p: dict) -> dict:
         return applog.clear_logs()
+
+    # license lock (v0.9.7): trial / HWID / .lic install
+    def cmd_license_status(self, _p: dict) -> dict:
+        return license_lock.license_status()
+
+    def cmd_license_install(self, p: dict) -> dict:
+        content = p.get("content") or ""
+        if not content and p.get("path"):
+            content = Path(p["path"]).read_text(encoding="utf-8")
+        result = license_lock.install_license(content)
+        applog.info(
+            "license",
+            f"install installed={result.get('installed')} "
+            f"status={result.get('status')}",
+        )
+        return result
 
     def cmd_shutdown(self, _p: dict) -> dict:
         applog.info("app", "backend shutdown")

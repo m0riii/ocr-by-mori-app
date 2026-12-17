@@ -205,7 +205,7 @@ class Indexer:
 
         try:
             st = Path(path).stat()
-            page_texts, used_ocr, page_labels = engine.extract_texts(
+            page_texts, used_ocr, page_labels, page_layouts = engine.extract_with_layout(
                 Path(path),
                 progress_cb=_on_page,
                 status_cb=_on_stage,
@@ -215,6 +215,7 @@ class Indexer:
                 page_texts,
                 sha1=sha1_of(path),
                 page_labels=page_labels,
+                page_layouts=page_layouts,
             )
             applog.info(
                 "index",

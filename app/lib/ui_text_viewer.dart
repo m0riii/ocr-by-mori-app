@@ -12,6 +12,7 @@ class _TextViewerDialog extends StatefulWidget {
   final String query;
   final ValueChanged<int> onOpenFile;
   final ValueChanged<int>? onSendFile;
+  final bool layoutMode;
   const _TextViewerDialog({
     required this.tokens,
     required this.backend,
@@ -22,6 +23,7 @@ class _TextViewerDialog extends StatefulWidget {
     required this.query,
     required this.onOpenFile,
     this.onSendFile,
+    this.layoutMode = true,
   });
   @override
   State<_TextViewerDialog> createState() => _TextViewerDialogState();
@@ -46,6 +48,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   final _exportingPages = <int>{};
   late int _currentPage;
+  late bool _layoutMode;
 
   bool get _isPdf => widget.filePath.toLowerCase().endsWith('.pdf');
   bool get _isExcel => isExcelPath(widget.filePath);
@@ -273,6 +276,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   void initState() {
     super.initState();
     _currentPage = widget.initialPage;
+    _layoutMode = widget.layoutMode;
     _scrollController.addListener(_trackVisiblePage);
     Future<void>.delayed(const Duration(seconds: 6), () {
       if (!_targetShown.isCompleted) _targetShown.complete();
@@ -618,13 +622,20 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                           ],
                           Padding(
                             padding: const EdgeInsets.only(bottom: 18),
-                            child: SelectableText.rich(
-                              _pageText('${p['text']}'),
-                              textAlign: L10n.en
-                                  ? TextAlign.left
-                                  : TextAlign.right,
-                              textDirection: L10n.dir,
-                            ),
+                            child: _layoutMode && p['layout'] is Map
+                                ? _LayoutSheet(
+                                    tokens: t,
+                                    layout: (p['layout'] as Map)
+                                        .cast<String, dynamic>(),
+                                    terms: _terms,
+                                  )
+                                : SelectableText.rich(
+                                    _pageText('${p['text']}'),
+                                    textAlign: L10n.en
+                                        ? TextAlign.left
+                                        : TextAlign.right,
+                                    textDirection: L10n.dir,
+                                  ),
                           ),
                         ],
                       );
@@ -634,6 +645,29 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
               ),
             ),
             actions: [
+              SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(
+                    value: true,
+                    label: Text(tr('layoutView')),
+                  ),
+                  ButtonSegment(
+                    value: false,
+                    label: Text(tr('plainView')),
+                  ),
+                ],
+                selected: {_layoutMode},
+                onSelectionChanged: (sel) {
+                  setState(() => _layoutMode = sel.first);
+                  unawaited(
+                    widget.backend.call('set_settings', {
+                      'patch': {
+                        'text_view_mode': sel.first ? 'layout' : 'plain',
+                      },
+                    }).catchError((_) => <String, dynamic>{}),
+                  );
+                },
+              ),
               TextButton(
                 onPressed: () {
                   _trackVisiblePage();
@@ -669,6 +703,105 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
       ),
     );
   }
+}
+
+
+/// Layout-preserving sheet (v0.9.7): ONE CustomPaint for the whole
+/// page (never a widget per word — that hangs on dense pages).
+/// Items are normalized word boxes; text sits in its original
+/// place. Table lines/logo are not in the data, so this is a clean
+/// sheet, not a photocopy. Search terms get a highlight rect.
+class _LayoutSheet extends StatelessWidget {
+  final Tokens tokens;
+  final Map<String, dynamic> layout;
+  final List<String> terms;
+  const _LayoutSheet({
+    required this.tokens,
+    required this.layout,
+    required this.terms,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final items = (layout['items'] as List?) ?? const [];
+    if (items.isEmpty) return const SizedBox.shrink();
+    final aspect = (layout['aspect'] as num?)?.toDouble() ?? 0.707;
+    return Container(
+      decoration: BoxDecoration(
+        color: tokens.dark ? const Color(0xFF111827) : Colors.white,
+        border: Border.all(color: tokens.cardBorder),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: AspectRatio(
+        aspectRatio: aspect.clamp(0.3, 3.0),
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _LayoutPainter(
+              items: items,
+              terms: terms,
+              textColor: tokens.textBody,
+              highlight: tokens.highlightBg,
+            ),
+            size: Size.infinite,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LayoutPainter extends CustomPainter {
+  final List<dynamic> items;
+  final List<String> terms;
+  final Color textColor;
+  final Color highlight;
+  const _LayoutPainter({
+    required this.items,
+    required this.terms,
+    required this.textColor,
+    required this.highlight,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final hlPaint = Paint()..color = highlight;
+    for (final raw in items.take(2500)) {
+      if (raw is! List || raw.length < 5) continue;
+      final x = (raw[0] as num).toDouble() * size.width;
+      final y = (raw[1] as num).toDouble() * size.height;
+      final w = (raw[2] as num).toDouble() * size.width;
+      final h = (raw[3] as num).toDouble() * size.height;
+      final text = '${raw[4]}';
+      if (w <= 1 || h <= 1 || text.isEmpty) continue;
+      if (terms.any((t) => t.isNotEmpty && text.contains(t))) {
+        canvas.drawRect(Rect.fromLTWH(x, y, w, h), hlPaint);
+      }
+      var fontSize = (h * 0.85).clamp(5.0, 42.0);
+      TextPainter? painter;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        painter = TextPainter(
+          text: TextSpan(
+            text: text,
+            style: TextStyle(
+              fontFamily: 'Vazirmatn',
+              fontSize: fontSize,
+              color: textColor,
+              height: 1.0,
+            ),
+          ),
+          textDirection: TextDirection.rtl,
+          maxLines: 1,
+        )..layout(maxWidth: w * 1.6);
+        if (painter.width <= w * 1.15 || fontSize <= 5.5) break;
+        fontSize *= 0.82;
+      }
+      painter?.paint(canvas, Offset(x, y));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LayoutPainter old) =>
+      old.items != items || old.terms != terms;
 }
 
 /// Zoomable page preview, fixed height (scrollbar fix: item height

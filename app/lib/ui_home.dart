@@ -87,6 +87,7 @@ class _OcrAppState extends State<OcrApp> {
       await _restoreSession();
       if (!mounted) return;
       setState(() => _ready = true);
+      unawaited(_checkLicenseGate());
       unawaited(_maybeShowWhatsNew());
       final note = _ping['engine_note'];
       if (note is String && note.isNotEmpty) {
@@ -105,6 +106,50 @@ class _OcrAppState extends State<OcrApp> {
     } catch (e) {
       if (mounted) setState(() => _fatalError = '$e');
     }
+  }
+
+
+  /// License gate (v0.9.7): expired -> blocking dialog with the
+  /// device code + activation install; 14/7/1-day warning -> status
+  /// line only. Trial/active/grace pass silently.
+  Future<void> _checkLicenseGate() async {
+    final lic = (_ping['license'] as Map?)?.cast<String, dynamic>();
+    if (lic == null) return;
+    if (lic['warning'] != null && mounted) {
+      setState(
+        () => _statusText = tr('licenseWarn', {'n': fa(lic['warning'])}),
+      );
+    }
+    if (lic['status'] != 'expired') return;
+    final ctx = _navKey.currentContext;
+    if (ctx == null) return;
+    await showDialog<void>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (dialogCtx) => Directionality(
+        textDirection: L10n.dir,
+        child: AlertDialog(
+          title: Text(tr('licenseSection')),
+          content: SizedBox(
+            width: 460,
+            child: _LicenseSection(backend: _backend, tokens: t),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final r = await _backend
+                    .call('license_status')
+                    .catchError((_) => <String, dynamic>{});
+                if (r['status'] != 'expired' && dialogCtx.mounted) {
+                  Navigator.pop(dialogCtx);
+                }
+              },
+              child: Text(tr('ok')),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _promptStagedUpdateOnLaunch() async {
@@ -1332,6 +1377,7 @@ class _OcrAppState extends State<OcrApp> {
         pages: pages,
         initialPage: page,
         query: query,
+        layoutMode: _settings['text_view_mode'] != 'plain',
         // Opens the page currently visible in the viewer, not the
         // page the viewer was first opened at.
         onOpenFile: (visiblePage) => unawaited(

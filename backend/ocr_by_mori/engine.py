@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from . import layout as layout_mod
 from .paths import app_data_dir, load_settings, resource_base
 
 MODEL_FILES = (
@@ -143,6 +144,12 @@ def _plain_text(pages) -> str:
 
 
 def _embedded_texts(pdf_path: Path) -> list[str] | None:
+    got = _embedded_pages(pdf_path)
+    return got[0] if got else None
+
+
+def _embedded_pages(pdf_path: Path):
+    """(texts, layouts) for born-digital PDF, or None if scan."""
     """Embedded text per page, or None if any page is a scan / has no text.
 
     Born-digital PDFs (e.g. accounting exports) index in seconds this way,
@@ -152,13 +159,14 @@ def _embedded_texts(pdf_path: Path) -> list[str] | None:
     from pypdfium2 import raw as pdfium_c
 
     with PDFIUM_LOCK:
-        return _embedded_texts_locked(pdfium, pdfium_c, pdf_path)
+        return _embedded_pages_locked(pdfium, pdfium_c, pdf_path)
 
 
-def _embedded_texts_locked(pdfium, pdfium_c, pdf_path: Path) -> list[str] | None:
+def _embedded_pages_locked(pdfium, pdfium_c, pdf_path: Path):
     doc = pdfium.PdfDocument(str(pdf_path))
     try:
         texts: list[str] = []
+        layouts: list = []
         for i in range(len(doc)):
             page = doc[i]
             width, height = page.get_size()
@@ -177,14 +185,62 @@ def _embedded_texts_locked(pdfium, pdfium_c, pdf_path: Path) -> list[str] | None
             textpage = page.get_textpage()
             try:
                 text = textpage.get_text_range() if not is_scan else ""
+                page_layout = (
+                    None if is_scan else _pdf_text_layout(textpage, width, height)
+                )
             finally:
                 textpage.close()
             if is_scan or len(text.strip()) <= 20:
                 return None
             texts.append(text.strip())
-        return texts
+            layouts.append(page_layout)
+        return texts, layouts
     finally:
         doc.close()
+
+
+
+def _pdf_text_layout(textpage, width: float, height: float):
+    """Word boxes from PDFium char boxes. PDF origin is bottom-left,
+    so y flips: top = height - box_top. Defensive: any API surprise
+    returns None and the viewer falls back to plain text."""
+    try:
+        count = textpage.count_chars()
+        words = []
+        cur = None  # [x0,y0,x1,y1,text,line]
+        line_id = 0
+        prev_y = None
+        for i in range(count):
+            ch = textpage.get_text_range(i, 1)
+            if not ch or ch.isspace():
+                if cur:
+                    words.append(cur); cur = None
+                if ch == "\n":
+                    line_id += 1
+                continue
+            left, bottom, right, top = textpage.get_charbox(i)
+            x0, x1 = left / width, right / width
+            y0, y1 = (height - top) / height, (height - bottom) / height
+            if prev_y is not None and abs(y0 - prev_y) > 0.012:
+                line_id += 1
+                if cur:
+                    words.append(cur); cur = None
+            prev_y = y0
+            # Large horizontal gap = column boundary: new item.
+            if cur and (x0 - cur[2] > 0.04 or cur[0] - x1 > 0.04):
+                words.append(cur); cur = None
+            if cur is None:
+                cur = [x0, y0, x1, y1, ch, line_id]
+            else:
+                cur[0] = min(cur[0], x0); cur[2] = max(cur[2], x1)
+                cur[1] = min(cur[1], y0); cur[3] = max(cur[3], y1)
+                cur[4] += ch
+        if cur:
+            words.append(cur)
+        items = [[w[0], w[1], w[2]-w[0], w[3]-w[1], w[4], w[5]] for w in words]
+        return layout_mod.make_layout(items, width / height if height else 0.707)
+    except Exception:
+        return None
 
 
 EXCEL_SUFFIXES = {".xlsx", ".xlsm"}
@@ -219,7 +275,7 @@ def _excel_texts(
     src: Path,
     progress_cb: Callable[[int, int], None] | None = None,
     status_cb: Callable[[str], None] | None = None,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list]:
     """Excel workbook -> (sheet texts, sheet names).
 
     Each sheet is one index 'page' (page number = sheet order).
@@ -241,8 +297,10 @@ def _excel_texts(
             progress_cb(0, total)
         texts: list[str] = []
         labels: list[str] = []
+        layouts: list = []
         for i, ws in enumerate(sheets, start=1):
             lines = [f"شیت: {ws.title}"]
+            grid: list[list[str]] = []
             cells = 0
             for row_no, row in enumerate(ws.iter_rows(values_only=True)):
                 if row_no >= _EXCEL_MAX_ROWS_PER_SHEET:
@@ -257,21 +315,30 @@ def _excel_texts(
                     values.pop()
                 if any(values):
                     lines.append(" | ".join(values))
+                    grid.append(values)
             texts.append("\n".join(lines))
             labels.append(ws.title)
+            layouts.append(layout_mod.excel_layout(grid))
             if progress_cb:
                 progress_cb(i, total)
-        return texts, labels
+        return texts, labels, layouts
     finally:
         wb.close()
 
 
-def extract_texts(
+def extract_texts(src, *, progress_cb=None, status_cb=None):
+    texts, used_ocr, labels, _layouts = extract_with_layout(
+        src, progress_cb=progress_cb, status_cb=status_cb
+    )
+    return texts, used_ocr, labels
+
+
+def extract_with_layout(
     src: Path,
     *,
     progress_cb: Callable[[int, int], None] | None = None,
     status_cb: Callable[[str], None] | None = None,
-) -> tuple[list[str], bool, list[str] | None]:
+):
     """Per-page plain text of a PDF / page image / Excel workbook.
 
     Returns (page_texts, used_ocr, page_labels). Born-digital PDFs
@@ -282,20 +349,21 @@ def extract_texts(
     """
     src = Path(src)
     if src.suffix.lower() in EXCEL_SUFFIXES:
-        texts, labels = _excel_texts(src, progress_cb, status_cb)
-        return texts, False, labels
+        texts, labels, layouts = _excel_texts(src, progress_cb, status_cb)
+        return texts, False, labels, layouts
 
     from ketab_ocr.book import convert
 
     if src.suffix.lower() == ".pdf":
         try:
-            embedded = _embedded_texts(src)
+            embedded = _embedded_pages(src)
         except Exception:
             embedded = None
         if embedded is not None:
             if status_cb:
                 status_cb("متن آمادهٔ فایل خوانده شد")
-            return embedded, False, None
+            texts, layouts = embedded
+            return texts, False, None, layouts
 
     total = count_pdf_pages(src) if src.suffix.lower() == ".pdf" else 1
     if status_cb:
@@ -315,7 +383,12 @@ def extract_texts(
     tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-"))
     try:
         result = convert(src, tmp, title=src.stem, models=models, progress=_progress)
-        return [_page_text(p) for p in result.pages], True, None
+        return (
+            [_page_text(p) for p in result.pages],
+            True,
+            None,
+            [layout_mod.ketab_page_layout(p) for p in result.pages],
+        )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -395,4 +468,7 @@ def convert_book(
         "searchable_pdf": searchable_path,
         "text_file": str(text_file),
         "page_texts": page_texts,
+        "page_layouts": [
+            layout_mod.ketab_page_layout(p) for p in result.pages
+        ],
     }
