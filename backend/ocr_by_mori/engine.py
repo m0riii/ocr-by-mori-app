@@ -221,13 +221,15 @@ def _pdf_text_layout(textpage, width: float, height: float):
             left, bottom, right, top = textpage.get_charbox(i)
             x0, x1 = left / width, right / width
             y0, y1 = (height - top) / height, (height - bottom) / height
-            if prev_y is not None and abs(y0 - prev_y) > 0.012:
+            if prev_y is not None and abs(y0 - prev_y) > 0.008:
                 line_id += 1
                 if cur:
                     words.append(cur); cur = None
             prev_y = y0
             # Large horizontal gap = column boundary: new item.
-            if cur and (x0 - cur[2] > 0.04 or cur[0] - x1 > 0.04):
+            # 0.04 merged neighbouring table cells into one item
+            # (Astra review); 0.012 keeps cells apart.
+            if cur and (x0 - cur[2] > 0.012 or cur[0] - x1 > 0.012):
                 words.append(cur); cur = None
             if cur is None:
                 cur = [x0, y0, x1, y1, ch, line_id]

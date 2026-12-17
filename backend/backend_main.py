@@ -522,6 +522,26 @@ class Backend:
             pages = self.index.get_file_text(file_id)
         if row is None:
             raise ValueError("file not found")
+        # Lazy layout backfill: files indexed before v0.9.7 have no
+        # layout, so layout mode silently showed stacked plain text
+        # (Mori's voucher screenshot). Born-digital PDFs can rebuild
+        # word boxes from the file itself on open and cache them;
+        # scans stay plain until re-indexed.
+        if any(pg.get("layout") is None for pg in pages):
+            src = Path(row["path"])
+            if src.suffix.lower() == ".pdf" and src.is_file():
+                try:
+                    embedded = engine._embedded_pages(src)
+                except Exception:
+                    embedded = None
+                if embedded:
+                    layouts = embedded[1]
+                    with self._index_lock:
+                        self.index.set_page_layouts(file_id, layouts)
+                    for pg in pages:
+                        i = pg["page"] - 1
+                        if pg.get("layout") is None and 0 <= i < len(layouts):
+                            pg["layout"] = layouts[i]
         # Excel sheet text is table rows: reflow would glue them into
         # one paragraph, so it is returned exactly as indexed.
         is_excel = Path(row["path"]).suffix.lower() in engine.EXCEL_SUFFIXES

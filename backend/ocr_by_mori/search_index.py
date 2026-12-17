@@ -301,6 +301,18 @@ class SearchIndex:
             out.append(d)
         return out
 
+    def set_page_layouts(self, file_id: int, layouts: list) -> None:
+        """Backfill layout BLOBs for an old index (v0.9.7 lazy
+        backfill on open; text/FTS untouched)."""
+        with self.conn:
+            for i, lay in enumerate(layouts, start=1):
+                if lay:
+                    self.conn.execute(
+                        "UPDATE page_text SET layout=? "
+                        "WHERE file_id=? AND page=? AND layout IS NULL",
+                        (encode_layout(lay), file_id, i),
+                    )
+
     # ---------- search history (v0.4) ----------
     def record_search(self, query: str, result_count: int) -> None:
         """Record a search term. Re-searching moves it to the front

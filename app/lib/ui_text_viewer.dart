@@ -728,8 +728,10 @@ class _LayoutSheet extends StatelessWidget {
     final aspect = (layout['aspect'] as num?)?.toDouble() ?? 0.707;
     return Container(
       decoration: BoxDecoration(
-        color: tokens.dark ? const Color(0xFF111827) : Colors.white,
-        border: Border.all(color: tokens.cardBorder),
+        // Always a white sheet like the approved mockup, even in
+        // dark theme, so the page reads like paper.
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFD5D9E0)),
         borderRadius: BorderRadius.circular(10),
       ),
       child: AspectRatio(
@@ -739,8 +741,8 @@ class _LayoutSheet extends StatelessWidget {
             painter: _LayoutPainter(
               items: items,
               terms: terms,
-              textColor: tokens.textBody,
-              highlight: tokens.highlightBg,
+              textColor: const Color(0xFF202124),
+              highlight: const Color(0xFFF2DFA7),
             ),
             size: Size.infinite,
           ),
@@ -776,9 +778,13 @@ class _LayoutPainter extends CustomPainter {
       if (terms.any((t) => t.isNotEmpty && text.contains(t))) {
         canvas.drawRect(Rect.fromLTWH(x, y, w, h), hlPaint);
       }
-      var fontSize = (h * 0.85).clamp(5.0, 42.0);
+      // Fit font to the box by measured size (no 5px floor: on a
+      // dense voucher that floor made neighbours overlap), then
+      // anchor the RIGHT edge to the box right edge — painting RTL
+      // text at the box left edge shifted every word right.
+      var fontSize = (h * 0.9).clamp(3.0, 42.0);
       TextPainter? painter;
-      for (var attempt = 0; attempt < 3; attempt++) {
+      for (var attempt = 0; attempt < 4; attempt++) {
         painter = TextPainter(
           text: TextSpan(
             text: text,
@@ -790,12 +796,21 @@ class _LayoutPainter extends CustomPainter {
             ),
           ),
           textDirection: TextDirection.rtl,
+          textAlign: TextAlign.right,
           maxLines: 1,
-        )..layout(maxWidth: w * 1.6);
-        if (painter.width <= w * 1.15 || fontSize <= 5.5) break;
-        fontSize *= 0.82;
+        )..layout();
+        final scaleW = painter.width > 0 ? (w * 1.02) / painter.width : 1.0;
+        final scaleH = painter.height > 0 ? h / painter.height : 1.0;
+        final scale = scaleW < scaleH ? scaleW : scaleH;
+        if (scale >= 0.995 || fontSize <= 3.1) break;
+        fontSize *= scale.clamp(0.3, 0.99);
       }
-      painter?.paint(canvas, Offset(x, y));
+      if (painter != null) {
+        painter.paint(
+          canvas,
+          Offset(x + w - painter.width, y + (h - painter.height) / 2),
+        );
+      }
     }
   }
 
@@ -1029,7 +1044,7 @@ class _ZoomablePreviewState extends State<_ZoomablePreview>
               end: 8,
               bottom: 8,
               child: Material(
-                color: t.cardBg.withValues(alpha: 0.92),
+                color: t.floatingBg,
                 borderRadius: BorderRadius.circular(999),
                 child: Container(
                   decoration: BoxDecoration(

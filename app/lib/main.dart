@@ -566,6 +566,11 @@ class Tokens {
       ? const Color.fromRGBO(255, 255, 255, 0.08)
       : const Color(0xFFE6EEF6);
   Color get iconColor => dark ? Colors.white : const Color(0xFF374151);
+  // Solid bg for floating controls over the page image. cardBg is
+  // translucent white in dark mode; withValues(alpha:.92) on it made
+  // a near-white pill with white icons (Mori's zoom bug, v0.9.7).
+  Color get floatingBg =>
+      dark ? const Color(0xF2242935) : const Color(0xF2E6EEF6);
   static const blueGradient = [Color(0xFF2563EB), Color(0xFF3B82F6)];
 }
 

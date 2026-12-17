@@ -49,6 +49,11 @@ def test_layout_storage_and_old_index() -> None:
     fid2 = idx.register_file("/b.pdf", 1, 1.0)
     idx.store_indexed_text(fid2, ["متن قدیمی"])
     assert idx.get_file_text(fid2)[0]["layout"] is None
+    # Lazy backfill on open fills old rows, text untouched.
+    idx.set_page_layouts(fid2, [lay])
+    pages2 = idx.get_file_text(fid2)
+    assert pages2[0]["layout"]["items"][0][4] == "بانک", pages2
+    assert pages2[0]["text"] == "متن قدیمی"
     print("layout storage ok")
 
 
