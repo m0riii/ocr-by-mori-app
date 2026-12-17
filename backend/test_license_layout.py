@@ -82,11 +82,17 @@ def test_ketab_layout_probe() -> None:
 def test_trial_and_expiry() -> None:
     now = datetime.datetime.now(datetime.timezone.utc)
     st = license_lock.license_status(now)
-    assert st["status"] == "trial" and st["days_left"] in (29, 30), st
+    assert st["status"] == "trial" and st["days_left"] == 30, st
+    assert st["licensed"] is False and st["usable"] is True, st
+    # 23h before trial end -> 1 day left (ceil), warning fires once.
+    almost = now + datetime.timedelta(days=29, hours=1)
+    st = license_lock.license_status(almost)
+    assert st["days_left"] == 1 and st["warning"] == 1, st
+    assert license_lock.license_status(almost)["warning"] is None
     assert st["hwid"] and st["support_email"]
     later = now + datetime.timedelta(days=31)
     st = license_lock.license_status(later)
-    assert st["status"] == "grace", st
+    assert st["status"] == "grace" and st["days_left"] == 2, st
     much_later = now + datetime.timedelta(days=40)
     assert license_lock.license_status(much_later)["status"] == "expired"
     print("trial/grace/expired ok")
@@ -113,7 +119,8 @@ def test_license_verify() -> None:
         lic = {
             "license_id": "t1",
             "product": license_lock.PRODUCT,
-            "hwid": license_lock.machine_hwid(),
+            "hwids": ["AAAA-BBBB-CCCC-DDDD-EEEE", license_lock.machine_hwid(),
+                      "FFFF-0000-1111-2222-3333", "4444-5555-6666-7777-8888"],
             "issued_at": now.isoformat(),
             "expires_at": (now + datetime.timedelta(days=365)).isoformat(),
             "version": 1,
@@ -129,6 +136,14 @@ def test_license_verify() -> None:
         assert license_lock.verify_license(bad, license_lock.machine_hwid())[0] is False
         # Wrong machine -> hwid mismatch.
         assert license_lock.verify_license(lic, "AAAA-BBBB")[1] == "hwid_mismatch"
+        # Any of the 4 listed devices verifies; a 5th is rejected.
+        assert license_lock.verify_license(
+            lic, "aaaa-bbbb-cccc-dddd-eeee")[0] is True
+        five = dict(lic, hwids=lic["hwids"] + ["9999-9999-9999-9999-9999"])
+        five["signature"] = base64.b64encode(
+            private.sign(license_lock.canonical_payload(five))).decode()
+        assert license_lock.verify_license(
+            five, license_lock.machine_hwid())[1] == "too_many_devices"
         # Install + status active; corrupt file rejected.
         r = license_lock.install_license(json.dumps(lic))
         assert r["installed"] and r["status"] == "active", r
