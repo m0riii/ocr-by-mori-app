@@ -245,6 +245,76 @@ def _pdf_text_layout(textpage, width: float, height: float):
         return None
 
 
+def embedded_page_layout(pdf_path: Path, page_no: int):
+    """Layout for ONE born-digital PDF page, or None.
+
+    Unlike _embedded_pages (indexing fast path), this does not
+    reject the whole document because another page is a scan, and
+    a full-page image does not disqualify a page that also carries
+    a real text layer. Used by the viewer's per-page lazy backfill.
+    """
+    import pypdfium2 as pdfium
+
+    with PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            if page_no < 1 or page_no > len(doc):
+                return None
+            page = doc[page_no - 1]
+            width, height = page.get_size()
+            textpage = page.get_textpage()
+            try:
+                if len(textpage.get_text_range().strip()) <= 20:
+                    return None
+                return _pdf_text_layout(textpage, width, height)
+            finally:
+                textpage.close()
+        finally:
+            doc.close()
+
+
+def ocr_page_layout(src: Path, page_no: int):
+    """Layout for ONE scanned page via Ketab (line boxes).
+
+    Files indexed before v0.9.7 have no stored layout, and a scan
+    has no embedded text to rebuild boxes from — the only honest
+    source is re-running OCR on that single page. Ketab's convert
+    accepts a 1-based page list for PDFs, so a huge binder costs
+    one page, not a whole re-index.
+    """
+    from ketab_ocr.book import convert
+
+    models = load_models()
+    tmp = Path(tempfile.mkdtemp(prefix="ocr-by-mori-layout-"))
+    try:
+        pages = [page_no] if src.suffix.lower() == ".pdf" else None
+        result = convert(src, tmp, title=src.stem, models=models, pages=pages)
+        if not result.pages:
+            return None
+        return layout_mod.ketab_page_layout(result.pages[0])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def page_layout(src: Path, page_no: int):
+    """Best layout for one page: embedded text boxes when present,
+    otherwise single-page OCR. Excel sheets use the synthetic grid."""
+    src = Path(src)
+    if src.suffix.lower() in EXCEL_SUFFIXES:
+        _texts, _labels, layouts = _excel_texts(src)
+        if 1 <= page_no <= len(layouts):
+            return layouts[page_no - 1]
+        return None
+    if src.suffix.lower() == ".pdf":
+        try:
+            lay = embedded_page_layout(src, page_no)
+        except Exception:
+            lay = None
+        if lay:
+            return lay
+    return ocr_page_layout(src, page_no)
+
+
 EXCEL_SUFFIXES = {".xlsx", ".xlsm"}
 
 # Safety caps for huge workbooks: accounting sheets are far below

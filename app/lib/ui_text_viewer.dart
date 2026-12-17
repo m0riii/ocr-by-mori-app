@@ -5,6 +5,7 @@ part of 'main.dart';
 class _TextViewerDialog extends StatefulWidget {
   final Tokens tokens;
   final BackendClient backend;
+  final int fileId;
   final String filePath;
   final String title;
   final List<Map<String, dynamic>> pages;
@@ -16,6 +17,7 @@ class _TextViewerDialog extends StatefulWidget {
   const _TextViewerDialog({
     required this.tokens,
     required this.backend,
+    required this.fileId,
     required this.filePath,
     required this.title,
     required this.pages,
@@ -49,6 +51,11 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   final _exportingPages = <int>{};
   late int _currentPage;
   late bool _layoutMode;
+  // Mutable copy: lazy layout backfill fills pages in as the
+  // backend returns them (pre-v0.9.7 indexes have layout=null).
+  late final List<Map<String, dynamic>> _pages;
+  final _layoutLoading = <int>{};
+  final _layoutFailed = <int>{};
 
   bool get _isPdf => widget.filePath.toLowerCase().endsWith('.pdf');
   bool get _isExcel => isExcelPath(widget.filePath);
@@ -277,11 +284,49 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     super.initState();
     _currentPage = widget.initialPage;
     _layoutMode = widget.layoutMode;
+    _pages = widget.pages.map((p) => Map<String, dynamic>.from(p)).toList();
     _scrollController.addListener(_trackVisiblePage);
     Future<void>.delayed(const Duration(seconds: 6), () {
       if (!_targetShown.isCompleted) _targetShown.complete();
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _seekInitialPage(0));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _seekInitialPage(0);
+      _ensureLayout(_currentPage);
+    });
+  }
+
+  /// Ask the backend for this page's layout when missing.
+  /// Pre-v0.9.7 indexes store no layout and scans have no embedded
+  /// text, so the backend re-runs OCR on this one page and caches
+  /// it; until it returns, the sheet area shows a loading state
+  /// instead of silently identical plain text.
+  void _ensureLayout(int page, {bool retry = false}) {
+    if (!_layoutMode || _layoutLoading.contains(page)) return;
+    if (_layoutFailed.contains(page) && !retry) return;
+    final idx = _pages.indexWhere((p) => (p['page'] as num).toInt() == page);
+    if (idx < 0 || _pages[idx]['layout'] is Map) return;
+    _layoutFailed.remove(page);
+    setState(() => _layoutLoading.add(page));
+    widget.backend
+        .call('ensure_page_layout', {'file_id': widget.fileId, 'page': page})
+        .then((r) {
+          if (!mounted) return;
+          setState(() {
+            _layoutLoading.remove(page);
+            if (r['layout'] is Map) {
+              _pages[idx]['layout'] = r['layout'];
+            } else {
+              _layoutFailed.add(page);
+            }
+          });
+        })
+        .catchError((_) {
+          if (!mounted) return;
+          setState(() {
+            _layoutLoading.remove(page);
+            _layoutFailed.add(page);
+          });
+        });
   }
 
   /// ListView.builder only builds pages near the viewport, so a far
@@ -328,7 +373,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
       );
       return;
     }
-    final targetIdx = widget.pages.indexWhere(
+    final targetIdx = _pages.indexWhere(
       (p) => (p['page'] as num).toInt() == widget.initialPage,
     );
     if (targetIdx <= 0) return;
@@ -337,8 +382,8 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     var maxBuilt = -1;
     var heightSum = 0.0;
     var heightCount = 0;
-    for (var i = 0; i < widget.pages.length; i++) {
-      final page = (widget.pages[i]['page'] as num).toInt();
+    for (var i = 0; i < _pages.length; i++) {
+      final page = (_pages[i]['page'] as num).toInt();
       final ctx = _pageKeys[page]?.currentContext;
       if (ctx == null) continue;
       if (i < minBuilt) minBuilt = i;
@@ -403,6 +448,9 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
     }
     if (best != null && best != _currentPage) {
       _currentPage = best;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _ensureLayout(best!),
+      );
     }
   }
 
@@ -538,9 +586,9 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                     scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
                     // Gutter so text never sits under the thumb.
                     padding: const EdgeInsetsDirectional.only(end: 18),
-                    itemCount: widget.pages.length,
+                    itemCount: _pages.length,
                     itemBuilder: (ctx, i) {
-                      final p = widget.pages[i];
+                      final p = _pages[i];
                       final page = (p['page'] as num).toInt();
                       final key = _pageKeys.putIfAbsent(
                         page,
@@ -629,6 +677,62 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                                         .cast<String, dynamic>(),
                                     terms: _terms,
                                   )
+                                : _layoutMode && _layoutLoading.contains(page)
+                                ? Container(
+                                    height: 220,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      border: Border.all(
+                                        color: const Color(0xFFD5D9E0),
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const CircularProgressIndicator(),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          tr('layoutLoading'),
+                                          style: const TextStyle(
+                                            color: Color(0xFF202124),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : _layoutMode && _layoutFailed.contains(page)
+                                ? Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              tr('layoutUnavailable'),
+                                              style: TextStyle(
+                                                color: t.textMuted,
+                                              ),
+                                            ),
+                                          ),
+                                          TextButton(
+                                            onPressed: () =>
+                                                _ensureLayout(page, retry: true),
+                                            child: Text(tr('retry')),
+                                          ),
+                                        ],
+                                      ),
+                                      SelectableText.rich(
+                                        _pageText('${p['text']}'),
+                                        textAlign: L10n.en
+                                            ? TextAlign.left
+                                            : TextAlign.right,
+                                        textDirection: L10n.dir,
+                                      ),
+                                    ],
+                                  )
                                 : SelectableText.rich(
                                     _pageText('${p['text']}'),
                                     textAlign: L10n.en
@@ -659,6 +763,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                 selected: {_layoutMode},
                 onSelectionChanged: (sel) {
                   setState(() => _layoutMode = sel.first);
+                  if (sel.first) _ensureLayout(_currentPage);
                   unawaited(
                     widget.backend.call('set_settings', {
                       'patch': {
@@ -686,7 +791,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                 ),
               TextButton(
                 onPressed: () async {
-                  final text = widget.pages
+                  final text = _pages
                       .map((p) => '${p['text']}')
                       .join('\n\n');
                   await Clipboard.setData(ClipboardData(text: text));

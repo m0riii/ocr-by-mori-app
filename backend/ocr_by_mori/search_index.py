@@ -301,6 +301,23 @@ class SearchIndex:
             out.append(d)
         return out
 
+    def get_page_layout(self, file_id: int, page: int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT layout FROM page_text WHERE file_id=? AND page=?",
+            (file_id, page),
+        ).fetchone()
+        return decode_layout(row["layout"]) if row else None
+
+    def set_page_layout(self, file_id: int, page: int, layout) -> None:
+        """Cache one backfilled page layout (text/FTS untouched)."""
+        if not layout:
+            return
+        with self.conn:
+            self.conn.execute(
+                "UPDATE page_text SET layout=? WHERE file_id=? AND page=?",
+                (encode_layout(layout), file_id, page),
+            )
+
     def set_page_layouts(self, file_id: int, layouts: list) -> None:
         """Backfill layout BLOBs for an old index (v0.9.7 lazy
         backfill on open; text/FTS untouched)."""

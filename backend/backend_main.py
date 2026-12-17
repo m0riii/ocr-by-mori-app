@@ -262,6 +262,9 @@ class Backend:
         # Last few page-preview renders, keyed (path, page, mtime).
         self._preview_cache: OrderedDict[tuple, dict] = OrderedDict()
         self._preview_lock = threading.Lock()
+        # One layout backfill at a time: OCR is heavy and duplicate
+        # requests for the same page just wait, then hit the cache.
+        self._layout_lock = threading.Lock()
         self.indexer = Indexer(
             SearchIndex(),
             on_progress=lambda d, t: self.emit(
@@ -522,26 +525,13 @@ class Backend:
             pages = self.index.get_file_text(file_id)
         if row is None:
             raise ValueError("file not found")
-        # Lazy layout backfill: files indexed before v0.9.7 have no
-        # layout, so layout mode silently showed stacked plain text
-        # (Mori's voucher screenshot). Born-digital PDFs can rebuild
-        # word boxes from the file itself on open and cache them;
-        # scans stay plain until re-indexed.
-        if any(pg.get("layout") is None for pg in pages):
-            src = Path(row["path"])
-            if src.suffix.lower() == ".pdf" and src.is_file():
-                try:
-                    embedded = engine._embedded_pages(src)
-                except Exception:
-                    embedded = None
-                if embedded:
-                    layouts = embedded[1]
-                    with self._index_lock:
-                        self.index.set_page_layouts(file_id, layouts)
-                    for pg in pages:
-                        i = pg["page"] - 1
-                        if pg.get("layout") is None and 0 <= i < len(layouts):
-                            pg["layout"] = layouts[i]
+        # No layout backfill here: opening a huge binder must stay
+        # fast. Pages indexed before v0.9.7 have layout=NULL; the
+        # viewer asks ensure_page_layout for the visible page only
+        # (embedded boxes, or single-page OCR for scans — the old
+        # whole-document embedded backfill returned None for any
+        # scanned binder, so layout mode silently showed plain
+        # text, Mori's bill screenshot).
         # Excel sheet text is table rows: reflow would glue them into
         # one paragraph, so it is returned exactly as indexed.
         is_excel = Path(row["path"]).suffix.lower() in engine.EXCEL_SUFFIXES
@@ -557,6 +547,51 @@ class Backend:
                 for pg in pages
             ],
         }
+
+    def cmd_ensure_page_layout(self, p: dict) -> dict:
+        """Layout for one page, backfilled on demand and cached.
+
+        Pre-v0.9.7 indexes have no layout; scans have no embedded
+        text either, so this re-runs OCR on the single visible
+        page (Ketab line boxes) instead of re-indexing the binder.
+        Serialized by _layout_lock; repeat calls hit the DB cache.
+        """
+        file_id = int(p["file_id"])
+        page = int(p["page"])
+        with self._layout_lock:
+            with self._index_lock:
+                row = self.index.conn.execute(
+                    "SELECT * FROM files WHERE id=?", (file_id,)
+                ).fetchone()
+                cached = self.index.get_page_layout(file_id, page)
+            if row is None:
+                raise ValueError("file not found")
+            if cached:
+                return {"file_id": file_id, "page": page, "layout": cached}
+            src = Path(row["path"])
+            if not src.is_file():
+                return {
+                    "file_id": file_id,
+                    "page": page,
+                    "layout": None,
+                    "error": "source_missing",
+                }
+            try:
+                layout = engine.page_layout(src, page)
+            except Exception as exc:  # noqa: BLE001
+                applog.exception("layout", f"page layout failed {src} p{page}", exc)
+                return {
+                    "file_id": file_id,
+                    "page": page,
+                    "layout": None,
+                    "error": str(exc)[:200],
+                }
+            if layout:
+                with self._index_lock:
+                    self.index.set_page_layout(file_id, page, layout)
+            return {"file_id": file_id, "page": page, "layout": layout}
+
+    cmd_ensure_page_layout._async = True  # type: ignore[attr-defined]
 
     def cmd_page_preview(self, p: dict) -> dict:
         path = p.get("path") or ""

@@ -20,6 +20,7 @@ os.environ["OCR_BY_MORI_DATA_DIR"] = tempfile.mkdtemp(prefix="ocr-lic-")
 
 from ocr_by_mori import layout as layout_mod  # noqa: E402
 from ocr_by_mori import license_lock  # noqa: E402
+from ocr_by_mori import engine  # noqa: E402
 from ocr_by_mori.search_index import SearchIndex  # noqa: E402
 
 
@@ -82,6 +83,57 @@ def test_ketab_layout_probe() -> None:
 
     assert layout_mod.ketab_page_layout(BarePage()) is None
     print("ketab layout probe ok")
+
+
+def test_scan_page_layout_backfill() -> None:
+    """Old scanned page: no embedded text, so layout comes from
+    single-page OCR line boxes and is cached per page."""
+    import types
+
+    class Line:
+        text, role, box = "قبض برق قم", "body", (100, 50, 500, 90)
+
+    class Page:
+        width, height = 1000, 1400
+
+        def in_order(self):
+            return [Line()]
+
+    calls = {}
+
+    def fake_convert(src, tmp, title=None, models=None, pages=None):
+        calls["pages"] = pages
+        return types.SimpleNamespace(pages=[Page()])
+
+    ketab = types.ModuleType("ketab_ocr")
+    book = types.ModuleType("ketab_ocr.book")
+    book.convert = fake_convert
+    ketab.book = book
+    old = {k: sys.modules.get(k) for k in ("ketab_ocr", "ketab_ocr.book")}
+    sys.modules["ketab_ocr"] = ketab
+    sys.modules["ketab_ocr.book"] = book
+    old_load = engine.load_models
+    engine.load_models = lambda status_cb=None: object()
+    try:
+        lay = engine.ocr_page_layout(Path("/binder.pdf"), 7)
+    finally:
+        engine.load_models = old_load
+        for k, v in old.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    assert calls["pages"] == [7], calls  # one page, not the binder
+    assert lay and lay["items"][0][4] == "قبض برق قم", lay
+    tmp = Path(tempfile.mkdtemp())
+    idx = SearchIndex(tmp / "index.db")
+    fid = idx.register_file("/binder.pdf", 1, 1.0)
+    idx.store_indexed_text(fid, ["صفحه یک", "صفحه دو"])
+    assert idx.get_page_layout(fid, 2) is None
+    idx.set_page_layout(fid, 2, lay)
+    assert idx.get_page_layout(fid, 2)["items"][0][4] == "قبض برق قم"
+    assert idx.get_page_layout(fid, 1) is None
+    print("scan page layout backfill ok")
 
 
 def test_trial_and_expiry() -> None:
@@ -163,6 +215,7 @@ if __name__ == "__main__":
     test_layout_roundtrip()
     test_layout_storage_and_old_index()
     test_ketab_layout_probe()
+    test_scan_page_layout_backfill()
     test_trial_and_expiry()
     test_license_verify()
     print("LICENSE+LAYOUT TESTS PASSED")

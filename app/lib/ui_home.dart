@@ -1372,6 +1372,7 @@ class _OcrAppState extends State<OcrApp> {
       builder: (ctx) => _TextViewerDialog(
         tokens: t,
         backend: _backend,
+        fileId: fileId,
         filePath: '${file['path']}',
         title: '${file['title'] ?? file['path']}',
         pages: pages,
