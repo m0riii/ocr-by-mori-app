@@ -6,6 +6,15 @@
 
 مخصوص شرکت‌هایی که زونکن‌هاشون رو به صورت PDF ذخیره کردن و نیاز دارن توی حجم بالایی از اطلاعات، در زمان کم جستجو کنن.
 
+## پیش‌نمایش
+
+<p align="center">
+  <a href="screenshots/light-blue.png"><img src="screenshots/light-blue.png" alt="OCR by Mori — تم روشن آبی (Light Blue)" width="49%" /></a>
+  <a href="screenshots/dark-emerald.png"><img src="screenshots/dark-emerald.png" alt="OCR by Mori — تم تیرهٔ زمردی (Dark Emerald)" width="49%" /></a>
+</p>
+
+صفحهٔ اصلی برنامه در دو تم — روشن آبی (راست) و تیرهٔ زمردی (چپ). نسخهٔ ۱٫۰٫۳
+
 ![جستجو در اسناد](screenshots/search.png)
 ![انتقال فایل](screenshots/transfer.png)
 ![نمایش متن](screenshots/text-view.png)
