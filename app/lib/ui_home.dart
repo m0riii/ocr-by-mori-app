@@ -1656,10 +1656,14 @@ class _OcrAppState extends State<OcrApp> {
     required Widget child,
     bool active = false,
     VoidCallback? onTap,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(
+      horizontal: 14,
+      vertical: 8,
+    ),
   }) {
     final shape = BorderRadius.circular(999);
     final content = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      padding: padding,
       decoration: BoxDecoration(
         gradient: active
             ? LinearGradient(
@@ -1805,6 +1809,13 @@ class _OcrAppState extends State<OcrApp> {
                         ],
                         child: _archivePill(
                           active: _archiveDocFilter != null,
+                          // v1.0.3: clean horizontal padding and spacing
+                          // so the label never sits tight against the
+                          // arrow/icon (RTL polish).
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -1815,7 +1826,7 @@ class _OcrAppState extends State<OcrApp> {
                                     ? Colors.white
                                     : t.textMuted,
                               ),
-                              const SizedBox(width: 5),
+                              const SizedBox(width: 6),
                               Text(
                                 docLabel,
                                 style: TextStyle(
@@ -1826,6 +1837,7 @@ class _OcrAppState extends State<OcrApp> {
                                       : t.textBody,
                                 ),
                               ),
+                              const SizedBox(width: 2),
                               Icon(
                                 Icons.arrow_drop_down_rounded,
                                 size: 17,
@@ -2004,7 +2016,7 @@ class _OcrAppState extends State<OcrApp> {
                 color: t.textBody,
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             Text(
               '${_kindLabel(kind)} (${fa(count)})',
               style: TextStyle(

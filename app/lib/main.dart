@@ -263,6 +263,8 @@ class L10n {
         '🎨 تم تیرهٔ زمردی-شیشه‌ای تازه\n📦 یک راه‌انداز تمیز با پوشهٔ مخفیِ فایل‌ها\n🛠 رفع باگ‌های جزئی',
     'whatsNew102':
         '💎 تم روشنِ شیشه‌ای آبی-سفید تازه + لوگوی براق جدید\n🗂 کتابخانهٔ مرتب با نمای کارتی، فیلتر و برچسب خودکار اسناد\n🔵 نشان زندهٔ وضعیت با گوی شیشه‌ای سه‌بعدی\n⚡ رفع باگ جستجو، کش روان‌تر و فعال‌سازی مطمئن‌تر\n🖼 آیکون جدید ویندوز برای نوار وظیفه',
+    'whatsNew103':
+        '🧩 برگشتن همهٔ آیکون‌های برنامه (رفع مربّع‌های □)\n⬇️ درست شدن نصب خودکار به‌روزرسانی درون‌برنامه‌ای\n✨ فاصله‌گذاری تمیزتر نوار فیلتر و سربرگ PDFها',
     'docTypeAuto': 'خودکار',
     'docTypeNone': 'بدون برچسب',
     'docTypeElectricityBill': 'قبض برق',
@@ -522,6 +524,8 @@ class L10n {
         '🎨 Fresh emerald liquid-glass dark theme\n📦 One clean launcher with a hidden app-files folder\n🛠 Minor fixes',
     'whatsNew102':
         '💎 Fresh liquid-glass blue-white light theme + new glossy logo\n🗂 Organized library: grid, filters, sorting and offline auto-tags\n🔵 Live 3D glass-orb status pill\n⚡ Search race fix, smoother caches and sturdier activation\n🖼 New Windows taskbar icon',
+    'whatsNew103':
+        '🧩 All app icons restored (fixes the □ boxes)\n⬇️ In-app auto-update now launches correctly\n✨ Cleaner spacing in the filter bar and PDF section header',
     'docTypeAuto': 'Auto',
     'docTypeNone': 'No tag',
     'docTypeElectricityBill': 'Electricity bill',
