@@ -269,16 +269,14 @@ class _TransferDialogState extends State<_TransferDialog> {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: t.dark ? null : t.cardBg,
-        gradient: t.dark
-            ? LinearGradient(
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-                colors: t.cardGradient,
-              )
-            : null,
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: t.cardGradient,
+        ),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: t.cardBorder),
+        boxShadow: [BoxShadow(color: t.glassShadow, blurRadius: 16, offset: const Offset(0, 5))],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -339,16 +337,14 @@ class _TransferDialogState extends State<_TransferDialog> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: t.dark ? null : t.cardBg,
-        gradient: t.dark
-            ? LinearGradient(
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-                colors: t.cardGradient,
-              )
-            : null,
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: t.cardGradient,
+        ),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: t.cardBorder),
+        boxShadow: [BoxShadow(color: t.glassShadow, blurRadius: 12, offset: const Offset(0, 4))],
       ),
       child: Row(
         children: [
@@ -381,6 +377,9 @@ class _TransferDialogState extends State<_TransferDialog> {
   @override
   Widget build(BuildContext context) {
     final listening = _status['listening'] == true;
+    final okColor = t.dark
+        ? const Color(0xFFD1FAE5)
+        : const Color(0xFF1E3A8A);
     return Directionality(
       textDirection: L10n.dir,
       child: Dialog(
@@ -397,20 +396,20 @@ class _TransferDialogState extends State<_TransferDialog> {
               colors: t.bgGradient,
             ),
             borderRadius: BorderRadius.circular(24),
-            border: t.dark
-                ? Border.all(
-                    color: const Color.fromRGBO(52, 211, 153, 0.25),
-                  )
-                : null,
-            boxShadow: t.dark
-                ? const [
-                    BoxShadow(
-                      color: Color.fromRGBO(16, 185, 129, 0.16),
-                      blurRadius: 40,
-                      spreadRadius: 2,
-                    ),
-                  ]
-                : null,
+            border: Border.all(
+              color: t.dark
+                  ? const Color.fromRGBO(52, 211, 153, 0.25)
+                  : t.cardBorder,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: t.dark
+                    ? const Color.fromRGBO(16, 185, 129, 0.16)
+                    : t.glassShadow,
+                blurRadius: 40,
+                spreadRadius: 2,
+              ),
+            ],
           ),
           // Explicit scrollbar with a gutter on its side (end: left
           // in RTL fa, right in LTR en) so it never sits on the
@@ -639,7 +638,9 @@ class _TransferDialogState extends State<_TransferDialog> {
                               padding: const EdgeInsets.all(16),
                               decoration: BoxDecoration(
                                 color: listening
-                                    ? const Color(0xFFDCFCE7)
+                                    ? (t.dark
+                                          ? const Color.fromRGBO(16, 185, 129, 0.18)
+                                          : const Color(0xFFDCEBFF))
                                     : const Color(0xFFFEE2E2),
                                 borderRadius: BorderRadius.circular(14),
                               ),
@@ -650,10 +651,10 @@ class _TransferDialogState extends State<_TransferDialog> {
                                     listening
                                         ? '🟢 ${tr('readyToReceive')}'
                                         : '🔴 ${tr('receiverOff')}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 17,
                                       fontWeight: FontWeight.w700,
-                                      color: Color(0xFF14532D),
+                                      color: okColor,
                                     ),
                                   ),
                                   const SizedBox(height: 10),
@@ -664,10 +665,10 @@ class _TransferDialogState extends State<_TransferDialog> {
                                           tr('yourNetworkName', {
                                             'name': _status['alias'] ?? '…',
                                           }),
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 17,
                                             fontWeight: FontWeight.w800,
-                                            color: Color(0xFF14532D),
+                                            color: okColor,
                                           ),
                                         ),
                                       ),
@@ -686,9 +687,9 @@ class _TransferDialogState extends State<_TransferDialog> {
                                     const SizedBox(height: 10),
                                     Text(
                                       tr('yourNetworks'),
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontWeight: FontWeight.w700,
-                                        color: Color(0xFF14532D),
+                                        color: okColor,
                                       ),
                                     ),
                                     const SizedBox(height: 4),
@@ -729,8 +730,8 @@ class _TransferDialogState extends State<_TransferDialog> {
                                                     ? 'vpnNetwork'
                                                     : 'otherNetwork',
                                               ),
-                                              style: const TextStyle(
-                                                color: Color(0xFF166534),
+                                              style: TextStyle(
+                                                color: okColor,
                                               ),
                                             ),
                                           ],
@@ -748,8 +749,8 @@ class _TransferDialogState extends State<_TransferDialog> {
                                             '  ',
                                           ),
                                         }),
-                                        style: const TextStyle(
-                                          color: Color(0xFF166534),
+                                        style: TextStyle(
+                                          color: okColor,
                                         ),
                                       ),
                                     ),
@@ -757,8 +758,8 @@ class _TransferDialogState extends State<_TransferDialog> {
                                   const SizedBox(height: 8),
                                   Text(
                                     tr('askBeforeReceive'),
-                                    style: const TextStyle(
-                                      color: Color(0xFF166534),
+                                    style: TextStyle(
+                                      color: okColor,
                                     ),
                                   ),
                                 ],

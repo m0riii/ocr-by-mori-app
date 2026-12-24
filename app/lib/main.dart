@@ -17,6 +17,7 @@ import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -260,6 +261,37 @@ class L10n {
         '🎉 نسخهٔ رسمی ۱٫۰\n🗂 نمایش متن با چیدمان اصلی فایل\n🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
     'whatsNew101':
         '🎨 تم تیرهٔ زمردی-شیشه‌ای تازه\n📦 یک راه‌انداز تمیز با پوشهٔ مخفیِ فایل‌ها\n🛠 رفع باگ‌های جزئی',
+    'whatsNew102':
+        '💎 تم روشنِ شیشه‌ای آبی-سفید تازه + لوگوی براق جدید\n🗂 کتابخانهٔ مرتب با نمای کارتی، فیلتر و برچسب خودکار اسناد\n🔵 نشان زندهٔ وضعیت با گوی شیشه‌ای سه‌بعدی\n⚡ رفع باگ جستجو، کش روان‌تر و فعال‌سازی مطمئن‌تر\n🖼 آیکون جدید ویندوز برای نوار وظیفه',
+    'docTypeAuto': 'خودکار',
+    'docTypeNone': 'بدون برچسب',
+    'docTypeElectricityBill': 'قبض برق',
+    'docTypeUtilityBill': 'قبض',
+    'docTypeInvoice': 'فاکتور',
+    'docTypeContract': 'قرارداد',
+    'docTypeBankReceipt': 'رسید بانکی',
+    'docTypeMenuTitle': 'برچسب سند',
+    'docTypeFilterAll': 'همهٔ برچسب‌ها',
+    'filterAll': 'همه',
+    'filterPdf': 'PDF',
+    'filterImage': 'عکس',
+    'filterExcel': 'اکسل',
+    'sortNewest': 'جدیدترین',
+    'sortName': 'نام',
+    'sortType': 'نوع',
+    'sortSize': 'حجم',
+    'viewGrid': 'نمای کارتی',
+    'viewList': 'نمای فهرست',
+    'groupPdf': 'PDFها',
+    'groupImages': 'تصاویر',
+    'groupExcel': 'اکسل',
+    'groupOther': 'سایر',
+    'readingProgress': 'در حال خواندن متن... {page} از {pages} صفحه',
+    'editedToday': 'ویرایش شده: امروز',
+    'editedYesterday': 'ویرایش شده: دیروز',
+    'editedOn': 'ویرایش شده: {date}',
+    'failedIndex': 'خطا در نمایه‌سازی',
+    'archiveCount': '{n} فایل',
     'layoutView': 'چیدمان اصلی',
     'plainView': 'متن ساده',
     'layoutLoading': 'در حال ساخت چیدمان این صفحه…',
@@ -488,6 +520,37 @@ class L10n {
         '🎉 Official version 1.0\n🗂 Text view with the original file layout\n🛠 Minor bug fixes and a smoother app',
     'whatsNew101':
         '🎨 Fresh emerald liquid-glass dark theme\n📦 One clean launcher with a hidden app-files folder\n🛠 Minor fixes',
+    'whatsNew102':
+        '💎 Fresh liquid-glass blue-white light theme + new glossy logo\n🗂 Organized library: grid, filters, sorting and offline auto-tags\n🔵 Live 3D glass-orb status pill\n⚡ Search race fix, smoother caches and sturdier activation\n🖼 New Windows taskbar icon',
+    'docTypeAuto': 'Auto',
+    'docTypeNone': 'No tag',
+    'docTypeElectricityBill': 'Electricity bill',
+    'docTypeUtilityBill': 'Utility bill',
+    'docTypeInvoice': 'Invoice',
+    'docTypeContract': 'Contract',
+    'docTypeBankReceipt': 'Bank receipt',
+    'docTypeMenuTitle': 'Document tag',
+    'docTypeFilterAll': 'All tags',
+    'filterAll': 'All',
+    'filterPdf': 'PDF',
+    'filterImage': 'Images',
+    'filterExcel': 'Excel',
+    'sortNewest': 'Newest',
+    'sortName': 'Name',
+    'sortType': 'Type',
+    'sortSize': 'Size',
+    'viewGrid': 'Card view',
+    'viewList': 'List view',
+    'groupPdf': 'PDFs',
+    'groupImages': 'Images',
+    'groupExcel': 'Excel',
+    'groupOther': 'Other',
+    'readingProgress': 'Reading text… page {page} of {pages}',
+    'editedToday': 'Edited: today',
+    'editedYesterday': 'Edited: yesterday',
+    'editedOn': 'Edited: {date}',
+    'failedIndex': 'Indexing error',
+    'archiveCount': '{n} files',
     'layoutView': 'Original layout',
     'plainView': 'Plain text',
     'layoutLoading': 'Building this page layout…',
@@ -549,86 +612,107 @@ const _hitEnd = '\u0002';
 class Tokens {
   final bool dark;
   const Tokens(this.dark);
+  // v1.0.2: Light theme is a frosted liquid-glass blue-white finish
+  // matching jacobism.loc.cc day mode (#f8fbff → #d5e5f8, #2563eb/
+  // #0ea5e9 accents, #1e293b navy text, zero green). Dark stays the
+  // emerald liquid-glass theme.
   List<Color> get bgGradient => dark
       ? const [Color(0xFF030A08), Color(0xFF05120D), Color(0xFF071611)]
-      : const [Color(0xFFDCE6F0), Color(0xFFD0DCEA), Color(0xFFC2D2E2)];
+      : const [Color(0xFFF8FBFF), Color(0xFFEAF3FE), Color(0xFFD5E5F8)];
   Color get textPrimary =>
-      dark ? const Color(0xFFF4FBF8) : const Color(0xFF2E3440);
+      dark ? const Color(0xFFF4FBF8) : const Color(0xFF1E293B);
   Color get textBody =>
-      dark ? const Color(0xFFD3E9DF) : const Color(0xFF454C59);
+      dark ? const Color(0xFFD3E9DF) : const Color(0xFF334155);
   Color get textMuted =>
-      dark ? const Color(0xFF9BB5AA) : const Color(0xFF6B7280);
-  Color get accent => dark ? const Color(0xFF34D399) : const Color(0xFF3B6EA5);
+      dark ? const Color(0xFF9BB5AA) : const Color(0xFF64748B);
+  Color get accent => dark ? const Color(0xFF34D399) : const Color(0xFF2563EB);
   Color get fieldBg => dark
       ? const Color.fromRGBO(16, 56, 44, 0.55)
-      : const Color(0xFFE6EEF6);
+      : const Color.fromRGBO(255, 255, 255, 0.66);
   Color get fieldBorder => dark
       ? const Color.fromRGBO(52, 211, 153, 0.22)
-      : const Color(0xFFB4C6D8);
-  // Frosted glass fills for the dark theme (top light -> bottom
-  // deep emerald); flat tokens in light theme keep it unchanged.
+      : const Color.fromRGBO(255, 255, 255, 0.92);
+  // Frosted glass fills for both themes (top light -> bottom deep).
   List<Color> get fieldGradient => dark
       ? const [
           Color.fromRGBO(22, 66, 52, 0.62),
           Color.fromRGBO(8, 28, 22, 0.72),
         ]
-      : const [Color(0xFFE6EEF6), Color(0xFFE6EEF6)];
+      : const [
+          Color.fromRGBO(255, 255, 255, 0.90),
+          Color.fromRGBO(226, 238, 252, 0.78),
+        ];
   Color get chipBg => dark
       ? const Color.fromRGBO(16, 52, 41, 0.55)
-      : const Color(0xFFE6EEF6);
+      : const Color.fromRGBO(255, 255, 255, 0.62);
   Color get chipBorder => dark
       ? const Color.fromRGBO(52, 211, 153, 0.20)
-      : const Color(0xFFBCCFDF);
+      : const Color.fromRGBO(37, 99, 235, 0.16);
   Color get cardBg => dark
       ? const Color.fromRGBO(11, 36, 28, 0.58)
-      : const Color(0xFFE6EEF6);
+      : const Color.fromRGBO(255, 255, 255, 0.66);
   Color get cardBorder => dark
       ? const Color.fromRGBO(52, 211, 153, 0.22)
-      : const Color(0xFFB4C6D8);
+      : const Color.fromRGBO(255, 255, 255, 0.92);
   List<Color> get cardGradient => dark
       ? const [
           Color.fromRGBO(18, 58, 46, 0.62),
           Color.fromRGBO(7, 25, 20, 0.74),
         ]
-      : const [Color(0xFFE6EEF6), Color(0xFFE6EEF6)];
-  Color get selectedBg =>
-      dark ? const Color(0xFF0E3327) : const Color(0xFFCFE0F0);
+      : const [
+          Color.fromRGBO(255, 255, 255, 0.86),
+          Color.fromRGBO(219, 234, 254, 0.62),
+        ];
+  Color get selectedBg => dark
+      ? const Color(0xFF0E3327)
+      : const Color.fromRGBO(219, 234, 254, 0.90);
   List<Color> get selectedGradient => dark
       ? const [
           Color.fromRGBO(22, 84, 64, 0.78),
           Color.fromRGBO(9, 40, 31, 0.86),
         ]
-      : const [Color(0xFFCFE0F0), Color(0xFFCFE0F0)];
+      : const [
+          Color.fromRGBO(224, 242, 254, 0.94),
+          Color.fromRGBO(186, 220, 254, 0.78),
+        ];
   Color get highlightBg =>
-      dark ? const Color.fromRGBO(16, 185, 129, 0.42) : const Color(0xFFF2DFA7);
+      dark ? const Color.fromRGBO(16, 185, 129, 0.42) : const Color(0xFFBFDBFE);
   Color get iconBtnBg => dark
       ? const Color.fromRGBO(16, 52, 41, 0.55)
-      : const Color(0xFFE6EEF6);
-  Color get iconColor => dark ? const Color(0xFFE8FFF6) : const Color(0xFF374151);
+      : const Color.fromRGBO(255, 255, 255, 0.66);
+  Color get iconColor => dark ? const Color(0xFFE8FFF6) : const Color(0xFF1E293B);
   // Solid bg for floating controls over the page image. cardBg is
-  // translucent in dark mode; withValues(alpha:.92) on it made a
-  // near-white pill with white icons (Mori's zoom bug, v0.9.7).
-  Color get floatingBg =>
-      dark ? const Color(0xF20A211B) : const Color(0xF2E6EEF6);
-  // Dialog surface: deep emerald glass in dark, unchanged in light.
-  Color get dialogBg =>
-      dark ? const Color(0xF2091D17) : const Color(0xFFE6EEF6);
-  // Glossy emerald accent gradients in dark, original blue in light.
-  List<Color> get accentGradient => dark
-      ? const [Color(0xFF34D399), Color(0xFF0B9E72)]
-      : blueGradient;
+  // translucent; a near-white pill with white icons was Mori's zoom
+  // bug (v0.9.7).
+  Color get floatingBg => dark
+      ? const Color(0xF20A211B)
+      : const Color.fromRGBO(240, 247, 255, 0.95);
+  // Dialog surface: deep emerald glass in dark, frosted white-blue in light.
+  Color get dialogBg => dark
+      ? const Color(0xF2091D17)
+      : const Color.fromRGBO(240, 247, 255, 0.97);
+  // Glossy emerald accent gradients in dark, glossy blue in light.
+  List<Color> get accentGradient =>
+      dark ? const [Color(0xFF34D399), Color(0xFF0B9E72)] : blueGradient;
   List<Color> get accentHoverGradient => dark
       ? const [Color(0xFF63EBBE), Color(0xFF10B981)]
-      : const [Color(0xFF3B82F6), Color(0xFF60A5FA)];
+      : const [Color(0xFF3B82F6), Color(0xFF38BDF8)];
   List<Color> get accentDisabledGradient => dark
       ? const [Color(0xFF1F6B55), Color(0xFF175244)]
-      : const [Color(0xFF93C5FD), Color(0xFFBFDBFE)];
+      : const [Color(0xFF93C5FD), Color(0xFFBAE6FD)];
   Color get accentShadow =>
       dark ? const Color(0xFF10B981) : const Color(0xFF2563EB);
   Color get accentBorder => dark
       ? const Color.fromRGBO(167, 243, 208, 0.42)
-      : const Color.fromRGBO(255, 255, 255, 0.0);
-  static const blueGradient = [Color(0xFF2563EB), Color(0xFF3B82F6)];
+      : const Color.fromRGBO(255, 255, 255, 0.55);
+  // 1px specular highlight strip along the top edge of glass surfaces.
+  Color get specular =>
+      dark ? const Color.fromRGBO(190, 255, 230, 0.34) : const Color(0xFFFFFFFF);
+  // Soft glass drop shadow (emerald glow in dark, blue-tinted in light).
+  Color get glassShadow => dark
+      ? const Color.fromRGBO(0, 0, 0, 0.35)
+      : const Color.fromRGBO(37, 99, 235, 0.12);
+  static const blueGradient = [Color(0xFF2563EB), Color(0xFF0EA5E9)];
 }
 
 /// Small pill shown next to a section (or on the settings gear) when an

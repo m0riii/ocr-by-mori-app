@@ -2,6 +2,10 @@ part of 'main.dart';
 
 // Text viewer dialog — split from main.dart for v0.8.1.
 
+/// Top-level so Flutter's compute() can decode a large page preview
+/// on a background isolate without janking the UI thread (v1.0.2).
+Uint8List _decodeBase64Bytes(String b64) => base64Decode(b64);
+
 class _TextViewerDialog extends StatefulWidget {
   final Tokens tokens;
   final BackendClient backend;
@@ -41,10 +45,25 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   final _scrollController = ScrollController();
   // App-level preview cache (survives dialog close/reopen, so a
   // reopened viewer shows previews instantly) + in-flight dedupe.
-  // v0.8 bug: per-dialog futures + concurrent backend renders hung
-  // forever on reopen, leaving an endless spinner.
+  // v1.0.2: true LRU eviction — inserting past the cap drops the
+  // least-recently-used key instead of clearing the whole cache.
   static final _previewCache = <String, Uint8List>{};
+  static const int _previewCacheMax = 60;
   static final _previewInFlight = <String, Future<Uint8List?>>{};
+
+  static Uint8List? _previewCacheGet(String key) {
+    final value = _previewCache.remove(key);
+    if (value != null) _previewCache[key] = value; // mark most recent
+    return value;
+  }
+
+  static void _previewCachePut(String key, Uint8List bytes) {
+    _previewCache.remove(key);
+    _previewCache[key] = bytes;
+    while (_previewCache.length > _previewCacheMax) {
+      _previewCache.remove(_previewCache.keys.first);
+    }
+  }
   // Own messenger so the export snackbar renders above the dialog
   // barrier instead of dimmed on the home scaffold behind it.
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -123,8 +142,18 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   // serialized backend renders the page Mori asked for first
   // instead of every page built while seeking to it.
   final _targetShown = Completer<void>();
+  // v1.0.2: high-res page cache capped at 15 pages with LRU eviction.
   final _hiRes = <int, Uint8List>{};
+  static const int _hiResMax = 15;
   final _hiResInFlight = <int>{};
+
+  void _hiResPut(int page, Uint8List bytes) {
+    _hiRes.remove(page);
+    _hiRes[page] = bytes;
+    while (_hiRes.length > _hiResMax) {
+      _hiRes.remove(_hiRes.keys.first);
+    }
+  }
 
   void _upgradePreview(int page) {
     if (_hiRes.containsKey(page) || !_hiResInFlight.add(page)) return;
@@ -135,10 +164,11 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
           'width': 1600,
         })
         .timeout(const Duration(seconds: 20))
-        .then((r) {
+        .then((r) async {
           final b64 = r['image_base64'] as String?;
-          if (b64 != null && b64.isNotEmpty && mounted) {
-            setState(() => _hiRes[page] = base64Decode(b64));
+          if (b64 != null && b64.isNotEmpty) {
+            final bytes = await compute(_decodeBase64Bytes, b64);
+            if (mounted) setState(() => _hiResPut(page, bytes));
           }
         })
         .catchError((_) {})
@@ -158,7 +188,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
         if (!mounted) return null;
       }
       final key = '${widget.filePath}#$page';
-      final cached = _previewCache[key];
+      final cached = _previewCacheGet(key);
       if (cached != null) return cached;
       final bytes = await _previewInFlight.putIfAbsent(key, () async {
         try {
@@ -167,9 +197,10 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
               .timeout(const Duration(seconds: 20));
           final b64 = r['image_base64'] as String?;
           if (b64 == null || b64.isEmpty) return null;
-          final bytes = base64Decode(b64);
-          if (_previewCache.length > 60) _previewCache.clear();
-          _previewCache[key] = bytes;
+          // Decode off the main isolate: large scanned pages no
+          // longer block scrolling and animations.
+          final bytes = await compute(_decodeBase64Bytes, b64);
+          _previewCachePut(key, bytes);
           return bytes;
         } catch (_) {
           return null; // best-effort; retry placeholder shown
