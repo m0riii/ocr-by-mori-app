@@ -126,6 +126,23 @@ def _payload_dir(version: str, manifest: dict) -> Path:
     return (update_root() / version / rel).resolve()
 
 
+def _payload_valid(payload: Path) -> bool:
+    """True when [payload] holds a runnable app.
+
+    Legacy flat package: OCR by Mori.exe + engine/ocr-backend.exe at the
+    root. Option 2 package (v1.0.1+): root launcher OCR by Mori.exe plus
+    app_files/OCR by Mori.exe and app_files/engine/ocr-backend.exe.
+    """
+    if not (payload / APP_EXE).is_file():
+        return False
+    if (payload / BACKEND_REL).is_file() or (payload / BACKEND_EXE).is_file():
+        return True
+    nested = payload / "app_files"
+    return (nested / APP_EXE).is_file() and (
+        (nested / BACKEND_REL).is_file() or (nested / BACKEND_EXE).is_file()
+    )
+
+
 def _staged_ok(version: str) -> dict | None:
     manifest = _read_manifest(version)
     if not manifest or str(manifest.get("version")) != version:
@@ -136,9 +153,7 @@ def _staged_ok(version: str) -> dict | None:
         payload.relative_to((update_root() / version).resolve())
     except ValueError:
         return None
-    if not (payload / APP_EXE).is_file() or not (
-        (payload / BACKEND_REL).is_file() or (payload / BACKEND_EXE).is_file()
-    ):
+    if not _payload_valid(payload):
         return None
     return {
         "staged": True,
@@ -225,9 +240,14 @@ def _strip_motw(root: Path) -> None:
 
 def _find_payload(extracted: Path) -> Path:
     """Folder holding both exes (release zip wraps them in
-    «OCR by Mori/», but tolerate a flat zip too)."""
+    «OCR by Mori/», but tolerate a flat zip too). For the Option 2
+    package the payload is the whole root (launcher + app_files/), not
+    the inner app_files folder."""
     candidates = [extracted, extracted / "OCR by Mori"]
     candidates += [p for p in extracted.iterdir() if p.is_dir()]
+    for cand in candidates:
+        if (cand / APP_EXE).is_file() and (cand / "app_files" / APP_EXE).is_file():
+            return cand
     for cand in candidates:
         if (cand / APP_EXE).is_file() and (
             (cand / BACKEND_REL).is_file() or (cand / BACKEND_EXE).is_file()
@@ -583,12 +603,27 @@ def prepare_updater(
 
 
 def install_dir() -> Path | None:
-    """Folder of the running (frozen) backend = the app install folder."""
+    """Install root of the running (frozen) app.
+
+    Legacy flat package: <root>/OCR by Mori.exe + <root>/engine/….
+    Option 2 package (v1.0.1+): <root>/OCR by Mori.exe (launcher) +
+    <root>/app_files/OCR by Mori.exe + <root>/app_files/engine/… The
+    backend exe lives in engine/ in both layouts.
+    """
     override = os.environ.get("OCR_BY_MORI_INSTALL_DIR")
     if override:
         return Path(override)
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        exe_dir = Path(sys.executable).resolve().parent  # <app>/engine
+        app_dir = exe_dir.parent
+        if (
+            app_dir.name.lower() == "app_files"
+            and (app_dir.parent / APP_EXE).is_file()
+        ):
+            return app_dir.parent
+        if (app_dir / APP_EXE).is_file() and (app_dir / "data").is_dir():
+            return app_dir
+        return exe_dir
     return None
 
 
