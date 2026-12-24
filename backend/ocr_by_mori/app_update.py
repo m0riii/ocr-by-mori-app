@@ -569,11 +569,20 @@ def prepare_updater(
     root.mkdir(parents=True, exist_ok=True)
     (root / "apply-update.ps1").unlink(missing_ok=True)
     log = root / "apply-update.log"
-    candidate = Path(payload_dir) / PAYLOAD_UPDATER_REL
-    if not candidate.is_file():
-        candidate = Path(payload_dir) / LEGACY_PAYLOAD_UPDATER_REL
+    # Option 2 payloads (v1.0.1+): the launcher sits at the payload root
+    # and everything else, including the shipped updater, lives inside
+    # app_files/ (app_files/engine/updater/apply-update.bat). Look there
+    # too, otherwise option 2 always fell back to the generated script.
+    payload = Path(payload_dir)
+    candidates = [
+        payload / PAYLOAD_UPDATER_REL,
+        payload / "app_files" / PAYLOAD_UPDATER_REL,
+        payload / LEGACY_PAYLOAD_UPDATER_REL,
+        payload / "app_files" / LEGACY_PAYLOAD_UPDATER_REL,
+    ]
+    candidate = next((c for c in candidates if c.is_file()), None)
     try:
-        data = candidate.read_bytes()
+        data = candidate.read_bytes() if candidate is not None else b""
     except OSError:
         data = b""
     # Sanity: a real updater, not a truncated/foreign file.
@@ -627,7 +636,29 @@ def install_dir() -> Path | None:
     return None
 
 
-def updater_command(script: Path, args: list[str], log: Path) -> str:
+def updater_stderr_log(log: Path) -> Path:
+    """Separate stderr file for the cmd.exe launch line (v1.0.3).
+
+    cmd.exe keeps the file named in its own `2>>` redirection open for
+    the whole lifetime of the batch process. Redirecting stderr into
+    apply-update.log therefore locked that file exclusively, so the
+    updater's own first `echo ... updater started <run> >> "%LOG%"`
+    failed with "The process cannot access the file because it is being
+    used by another process.", the marker never appeared and the launch
+    timed out after 15 s (Mori's v1.0.2 log). stderr goes to its own
+    apply-update-stderr.log so apply-update.log stays writable by the
+    .bat (and by this module).
+    """
+    text = str(log)
+    cut = max(text.rfind("/"), text.rfind("\\"))
+    if cut >= 0:
+        return Path(text[: cut + 1] + "apply-update-stderr.log")
+    return Path("apply-update-stderr.log")
+
+
+def updater_command(
+    script: Path, args: list[str], log: Path, stderr_log: Path | None = None
+) -> str:
     """Single cmd.exe command line for launching the updater .bat.
 
     Popen(["cmd", "/c", script, *args]) breaks when the script path
@@ -637,12 +668,16 @@ def updater_command(script: Path, args: list[str], log: Path) -> str:
     the invocation so the .bat never starts (exit=1, no marker,
     v0.9.3->v0.9.5). The fix is one string with doubled outer
     quotes: cmd /c ""<script>" "<arg>" ..." — cmd strips only the
-    outer pair, leaving the inner quoting intact. stderr is
-    appended to the update log so a launch failure leaves evidence;
-    stdout stays on the visible console.
+    outer pair, leaving the inner quoting intact. stderr is appended
+    to a SEPARATE log file (apply-update-stderr.log, never `log`
+    itself) so cmd.exe does not hold apply-update.log locked while
+    the .bat writes its `updater started` marker into it (v1.0.2
+    bug); stdout stays on the visible console.
     """
+    if stderr_log is None:
+        stderr_log = updater_stderr_log(log)
     inner = subprocess.list2cmdline([str(script), *args])
-    inner += f" 2>>{subprocess.list2cmdline([str(log)])}"
+    inner += f" 2>>{subprocess.list2cmdline([str(stderr_log)])}"
     return f'cmd /c "{inner}"'
 
 
@@ -665,6 +700,7 @@ def launch_staged_install(app_pid: int) -> dict:
         )
     run_id = f"{int(time.time())}-{os.getpid()}"
     log = update_root() / "apply-update.log"
+    stderr_log = updater_stderr_log(log)
     # Log exists from this moment, even if launching fails outright.
     _append_log(
         log,
@@ -692,7 +728,7 @@ def launch_staged_install(app_pid: int) -> dict:
     )
     try:
         proc = subprocess.Popen(  # noqa: S603
-            updater_command(script, script_args, log),
+            updater_command(script, script_args, log, stderr_log),
             creationflags=flags,
             close_fds=True,
         )
