@@ -711,9 +711,7 @@ class _TransferDialogState extends State<_TransferDialog> {
                                               child: Text(
                                                 '${iface['ip']}',
                                                 style: TextStyle(
-                                                  color: const Color(
-                                                    0xFF166534,
-                                                  ),
+                                                  color: okColor,
                                                   fontWeight:
                                                       iface['kind'] == 'lan'
                                                       ? FontWeight.w800
