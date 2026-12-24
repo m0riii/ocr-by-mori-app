@@ -541,16 +541,21 @@ class _OcrAppState extends State<OcrApp> {
         fontFamily: 'Vazirmatn',
         useMaterial3: true,
         brightness: _dark ? Brightness.dark : Brightness.light,
+        // Light stays the original blue; dark seeds the whole Material
+        // scheme (FilledButton, SegmentedButton, TextButton…) emerald.
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF2563EB),
+          seedColor: _dark ? const Color(0xFF10B981) : const Color(0xFF2563EB),
           brightness: _dark ? Brightness.dark : Brightness.light,
         ),
         dialogTheme: DialogThemeData(
-          backgroundColor: _dark
-              ? const Color(0xFF1E293B)
-              : const Color(0xFFE6EEF6),
+          backgroundColor: t.dialogBg,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
+            side: _dark
+                ? const BorderSide(
+                    color: Color.fromRGBO(52, 211, 153, 0.25),
+                  )
+                : BorderSide.none,
           ),
         ),
       ),
@@ -643,15 +648,70 @@ class _OcrAppState extends State<OcrApp> {
     );
   }
 
-  Widget _gradient(Widget child) => Container(
-    decoration: BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topRight,
-        end: Alignment.bottomLeft,
-        colors: t.bgGradient,
+  Widget _gradient(Widget child) {
+    if (!_dark) {
+      // Light theme: untouched blue-white gradient.
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: t.bgGradient,
+          ),
+        ),
+        child: child,
+      );
+    }
+    // Dark theme: obsidian-emerald base with soft radial emerald
+    // ambient halos behind the content (approved preview look).
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF030A08), Color(0xFF05120D), Color(0xFF071611)],
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            top: -220,
+            right: -140,
+            width: 640,
+            height: 640,
+            child: _halo(const Color(0x3D10B981)),
+          ),
+          Positioned(
+            bottom: -260,
+            left: -180,
+            width: 720,
+            height: 720,
+            child: _halo(const Color(0x3310B981)),
+          ),
+          Positioned(
+            top: 180,
+            left: 40,
+            width: 460,
+            height: 460,
+            child: _halo(const Color(0x1F34D399)),
+          ),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _halo(Color color) => IgnorePointer(
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [color, color.withValues(alpha: 0)],
+          stops: const [0.0, 1.0],
+        ),
       ),
     ),
-    child: child,
   );
 
   Widget _logo() {
@@ -659,6 +719,7 @@ class _OcrAppState extends State<OcrApp> {
       textDirection: TextDirection.ltr,
       child: _ShineLogo(
         asset: t.dark ? 'assets/logo.png' : 'assets/logo_dark.png',
+        dark: t.dark,
       ),
     );
   }
@@ -673,13 +734,10 @@ class _OcrAppState extends State<OcrApp> {
           _BlueButton(
             label: '⇄ ${tr('transfer')}',
             onTap: _openTransfer,
+            tokens: t,
           ),
           const SizedBox(width: 10),
-          _iconButton(
-            _dark ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
-            tooltip: _dark ? tr('lightTheme') : tr('darkTheme'),
-            onTap: () => _setTheme(!_dark),
-          ),
+          _themeToggleButton(),
           const SizedBox(width: 8),
           Stack(
             clipBehavior: Clip.none,
@@ -690,10 +748,12 @@ class _OcrAppState extends State<OcrApp> {
                 onTap: _openSettings,
               ),
               if (_appUpdateAvailable || _engineUpdateAvailable)
-                const PositionedDirectional(
+                PositionedDirectional(
                   top: -6,
                   end: -8,
-                  child: IgnorePointer(child: _NewBadge(compact: true)),
+                  child: IgnorePointer(
+                    child: _NewBadge(compact: true, dark: _dark),
+                  ),
                 ),
             ],
           ),
@@ -710,16 +770,39 @@ class _OcrAppState extends State<OcrApp> {
     return Tooltip(
       message: tooltip ?? '',
       child: Material(
-        color: t.iconBtnBg,
+        color: _dark ? Colors.transparent : t.iconBtnBg,
         borderRadius: BorderRadius.circular(12),
-        elevation: 1,
+        elevation: _dark ? 0 : 1,
         shadowColor: Colors.black.withValues(alpha: 0.08),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
-          child: SizedBox(
+          child: Container(
             width: 44,
             height: 44,
+            decoration: _dark
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color.fromRGBO(24, 74, 58, 0.55),
+                        Color.fromRGBO(7, 25, 20, 0.68),
+                      ],
+                    ),
+                    border: Border.all(
+                      color: const Color.fromRGBO(52, 211, 153, 0.24),
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color.fromRGBO(0, 0, 0, 0.30),
+                        blurRadius: 10,
+                        offset: Offset(0, 4),
+                      ),
+                    ],
+                  )
+                : null,
             child: Icon(icon, size: 22, color: t.iconColor),
           ),
         ),
@@ -727,19 +810,110 @@ class _OcrAppState extends State<OcrApp> {
     );
   }
 
+  /// Theme toggle: glowing emerald/silver crescent moon in dark mode,
+  /// sun in light mode.
+  Widget _themeToggleButton() {
+    return Tooltip(
+      message: _dark ? tr('lightTheme') : tr('darkTheme'),
+      child: Material(
+        color: _dark ? Colors.transparent : t.iconBtnBg,
+        borderRadius: BorderRadius.circular(12),
+        elevation: _dark ? 0 : 1,
+        shadowColor: Colors.black.withValues(alpha: 0.08),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _setTheme(!_dark),
+          child: _dark
+              ? Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color.fromRGBO(24, 74, 58, 0.62),
+                        Color.fromRGBO(7, 25, 20, 0.72),
+                      ],
+                    ),
+                    border: Border.all(
+                      color: const Color.fromRGBO(52, 211, 153, 0.30),
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color.fromRGBO(52, 211, 153, 0.18),
+                        blurRadius: 16,
+                        spreadRadius: 1,
+                      ),
+                    ],
+                  ),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      IgnorePointer(
+                        child: ImageFiltered(
+                          imageFilter: ui.ImageFilter.blur(
+                            sigmaX: 7,
+                            sigmaY: 7,
+                          ),
+                          child: const Icon(
+                            Icons.dark_mode_rounded,
+                            size: 21,
+                            color: Color(0xFF34D399),
+                          ),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.dark_mode_rounded,
+                        size: 21,
+                        color: Color(0xFFD1FAE5),
+                      ),
+                    ],
+                  ),
+                )
+              : SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Icon(
+                    Icons.wb_sunny_outlined,
+                    size: 22,
+                    color: t.iconColor,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
   Widget _searchField() {
-    return Container(
+    final field = Container(
       height: 56,
       decoration: BoxDecoration(
-        color: t.fieldBg,
+        color: _dark ? null : t.fieldBg,
+        gradient: _dark
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: t.fieldGradient,
+              )
+            : null,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: t.fieldBorder),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+            color: _dark
+                ? const Color.fromRGBO(0, 0, 0, 0.35)
+                : Colors.black.withValues(alpha: 0.05),
+            blurRadius: _dark ? 20 : 12,
+            offset: Offset(0, _dark ? 8 : 4),
           ),
+          if (_dark)
+            const BoxShadow(
+              color: Color.fromRGBO(16, 185, 129, 0.10),
+              blurRadius: 26,
+              spreadRadius: 1,
+            ),
         ],
       ),
       child: TextField(
@@ -768,6 +942,16 @@ class _OcrAppState extends State<OcrApp> {
         onChanged: _onSearchChanged,
         // Enter = submitted search: only this is saved to history.
         onSubmitted: (_) => _doSearch(record: true),
+      ),
+    );
+    if (!_dark) return field;
+    // Frosted glass blur only on this single fixed field (never on
+    // scrolling lists), so scrolling stays smooth.
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: field,
       ),
     );
   }
@@ -928,12 +1112,13 @@ class _OcrAppState extends State<OcrApp> {
     return _FolderChip(
       name: name,
       path: folder,
+      tokens: t,
       onRemove: () => _removeFolder(folder),
     );
   }
 
   Widget _blueButton({required String label, VoidCallback? onTap}) {
-    return _BlueButton(label: label, onTap: onTap);
+    return _BlueButton(label: label, onTap: onTap, tokens: t);
   }
 
   Widget _indexingRow() {
@@ -1069,7 +1254,14 @@ class _OcrAppState extends State<OcrApp> {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: t.cardBg,
+        color: t.dark ? null : t.cardBg,
+        gradient: t.dark
+            ? LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: t.cardGradient,
+              )
+            : null,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: t.cardBorder),
       ),
@@ -1161,44 +1353,68 @@ class _OcrAppState extends State<OcrApp> {
           _ => tr('indexPending'),
         };
         final selected = _selectedBook?['id'] == row['id'];
-        return Material(
-          color: selected ? t.selectedBg : t.cardBg,
-          borderRadius: BorderRadius.circular(16),
-          child: InkWell(
+        return Container(
+          decoration: BoxDecoration(
+            color: t.dark ? null : (selected ? t.selectedBg : t.cardBg),
+            gradient: t.dark
+                ? LinearGradient(
+                    begin: Alignment.topRight,
+                    end: Alignment.bottomLeft,
+                    colors: selected ? t.selectedGradient : t.cardGradient,
+                  )
+                : null,
             borderRadius: BorderRadius.circular(16),
-            onTap: () => _selectBook(row),
-            onDoubleTap: () {
-              _selectBook(row);
-              unawaited(
-                _backend.call('open_pdf_at_page', {
-                  'path': row['path'],
-                  'page': 1,
-                }),
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: selected ? t.accent : t.cardBorder,
-                  width: selected ? 1.5 : 1,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '${row['title'] ?? row['path']}',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: t.textPrimary,
+            border: Border.all(
+              color: selected ? t.accent : t.cardBorder,
+              width: selected ? 1.5 : 1,
+            ),
+            boxShadow: t.dark
+                ? [
+                    BoxShadow(
+                      color: selected
+                          ? const Color.fromRGBO(16, 185, 129, 0.22)
+                          : const Color.fromRGBO(0, 0, 0, 0.35),
+                      blurRadius: selected ? 22 : 14,
+                      offset: const Offset(0, 6),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(sub, style: TextStyle(fontSize: 13, color: t.textMuted)),
-                ],
+                  ]
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => _selectBook(row),
+              onDoubleTap: () {
+                _selectBook(row);
+                unawaited(
+                  _backend.call('open_pdf_at_page', {
+                    'path': row['path'],
+                    'page': 1,
+                  }),
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '${row['title'] ?? row['path']}',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: t.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      sub,
+                      style: TextStyle(fontSize: 13, color: t.textMuted),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1225,9 +1441,25 @@ class _OcrAppState extends State<OcrApp> {
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
       decoration: BoxDecoration(
-        color: t.cardBg,
+        color: t.dark ? null : t.cardBg,
+        gradient: t.dark
+            ? LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: t.cardGradient,
+              )
+            : null,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: t.cardBorder),
+        boxShadow: t.dark
+            ? const [
+                BoxShadow(
+                  color: Color.fromRGBO(0, 0, 0, 0.35),
+                  blurRadius: 18,
+                  offset: Offset(0, 6),
+                ),
+              ]
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1466,7 +1698,7 @@ class _OcrAppState extends State<OcrApp> {
         textDirection: L10n.dir,
         child: AlertDialog(
           alignment: Alignment.topCenter,
-          backgroundColor: t.cardBg,
+          backgroundColor: t.dialogBg,
           title: Text(
             tr('whatsNewTitle', {'v': fa(version)}),
             style: TextStyle(color: t.textPrimary),

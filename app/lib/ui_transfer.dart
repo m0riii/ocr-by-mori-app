@@ -221,7 +221,7 @@ class _TransferDialogState extends State<_TransferDialog> {
       builder: (ctx) => Directionality(
         textDirection: L10n.dir,
         child: AlertDialog(
-          backgroundColor: t.cardBg,
+          backgroundColor: t.dialogBg,
           title: Text(
             tr('editYourName'),
             style: TextStyle(color: t.textPrimary),
@@ -269,7 +269,14 @@ class _TransferDialogState extends State<_TransferDialog> {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: t.cardBg,
+        color: t.dark ? null : t.cardBg,
+        gradient: t.dark
+            ? LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: t.cardGradient,
+              )
+            : null,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: t.cardBorder),
       ),
@@ -332,7 +339,14 @@ class _TransferDialogState extends State<_TransferDialog> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: t.cardBg,
+        color: t.dark ? null : t.cardBg,
+        gradient: t.dark
+            ? LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: t.cardGradient,
+              )
+            : null,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: t.cardBorder),
       ),
@@ -383,6 +397,20 @@ class _TransferDialogState extends State<_TransferDialog> {
               colors: t.bgGradient,
             ),
             borderRadius: BorderRadius.circular(24),
+            border: t.dark
+                ? Border.all(
+                    color: const Color.fromRGBO(52, 211, 153, 0.25),
+                  )
+                : null,
+            boxShadow: t.dark
+                ? const [
+                    BoxShadow(
+                      color: Color.fromRGBO(16, 185, 129, 0.16),
+                      blurRadius: 40,
+                      spreadRadius: 2,
+                    ),
+                  ]
+                : null,
           ),
           // Explicit scrollbar with a gutter on its side (end: left
           // in RTL fa, right in LTR en) so it never sits on the
@@ -540,6 +568,7 @@ class _TransferDialogState extends State<_TransferDialog> {
                                     ),
                                     _BlueButton(
                                       label: tr('sendTo'),
+                                      tokens: t,
                                       onTap: !_hasPayload || _sending
                                           ? null
                                           : () => unawaited(_sendTo(d)),
@@ -579,6 +608,7 @@ class _TransferDialogState extends State<_TransferDialog> {
                                 const SizedBox(width: 10),
                                 _BlueButton(
                                   label: tr('sendTo'),
+                                  tokens: t,
                                   onTap: !_hasPayload || _sending
                                       ? null
                                       : () => unawaited(_sendToManualIp()),
@@ -849,7 +879,7 @@ Future<void> _showTransferRequest(
       builder: (ctx, setLocal) => Directionality(
         textDirection: L10n.dir,
         child: AlertDialog(
-          backgroundColor: t.cardBg,
+          backgroundColor: t.dialogBg,
           title: Text(
             '📥 ${tr('incomingTitle')}',
             style: TextStyle(color: t.textPrimary),

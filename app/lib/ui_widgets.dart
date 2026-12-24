@@ -35,6 +35,7 @@ class _ResultCardState extends State<_ResultCard> {
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final r = widget.result;
+    final active = widget.selected || _expanded;
     return MouseRegion(
       onEnter: (_) {
         _expandTimer?.cancel();
@@ -46,66 +47,82 @@ class _ResultCardState extends State<_ResultCard> {
         _expandTimer?.cancel();
         if (mounted) setState(() => _expanded = false);
       },
-      child: Material(
-        color: widget.selected ? t.selectedBg : t.cardBg,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        decoration: BoxDecoration(
+          color: t.dark ? null : (widget.selected ? t.selectedBg : t.cardBg),
+          gradient: t.dark
+              ? LinearGradient(
+                  begin: Alignment.topRight,
+                  end: Alignment.bottomLeft,
+                  colors: widget.selected
+                      ? t.selectedGradient
+                      : t.cardGradient,
+                )
+              : null,
           borderRadius: BorderRadius.circular(16),
-          onTap: widget.onSelect,
-          onDoubleTap: widget.onOpen,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: (widget.selected || _expanded) ? t.accent : t.cardBorder,
-                width: (widget.selected || _expanded) ? 1.5 : 1,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+          border: Border.all(
+            color: active ? t.accent : t.cardBorder,
+            width: active ? 1.5 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: t.dark
+                  ? (active
+                        ? const Color.fromRGBO(16, 185, 129, 0.28)
+                        : const Color.fromRGBO(0, 0, 0, 0.35))
+                  : Colors.black.withValues(alpha: 0.05),
+              blurRadius: t.dark ? (active ? 24 : 14) : 12,
+              offset: const Offset(0, 4),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${r['title'] ?? r['path']}',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: t.textPrimary,
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: widget.onSelect,
+            onDoubleTap: widget.onOpen,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${r['title'] ?? r['path']}',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: t.textPrimary,
+                          ),
                         ),
                       ),
-                    ),
-                    TextButton(
-                      onPressed: widget.onText,
-                      child: Text(tr('text')),
-                    ),
-                  ],
-                ),
-                Text(
-                  tr('page', {'n': fa(r['page'])}),
-                  style: TextStyle(fontSize: 13, color: t.textMuted),
-                ),
-                const SizedBox(height: 8),
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 180),
-                  alignment: Alignment.topCenter,
-                  child: _highlightedSnippet(
-                    t,
-                    '${r['snippet'] ?? ''}',
-                    _expanded ? 5 : 3,
+                      TextButton(
+                        onPressed: widget.onText,
+                        child: Text(tr('text')),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                  Text(
+                    tr('page', {'n': fa(r['page'])}),
+                    style: TextStyle(fontSize: 13, color: t.textMuted),
+                  ),
+                  const SizedBox(height: 8),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    alignment: Alignment.topCenter,
+                    child: _highlightedSnippet(
+                      t,
+                      '${r['snippet'] ?? ''}',
+                      _expanded ? 5 : 3,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -125,7 +142,13 @@ Widget _highlightedSnippet(Tokens t, String text, int maxLines) {
     spans.add(
       TextSpan(
         text: m.group(1),
-        style: TextStyle(backgroundColor: t.highlightBg),
+        style: t.dark
+            ? TextStyle(
+                backgroundColor: t.highlightBg,
+                color: const Color(0xFFF4FBF8),
+                fontWeight: FontWeight.w700,
+              )
+            : TextStyle(backgroundColor: t.highlightBg),
       ),
     );
     last = m.end;
@@ -150,7 +173,8 @@ Widget _highlightedSnippet(Tokens t, String text, int maxLines) {
 
 class _ShineLogo extends StatefulWidget {
   final String asset;
-  const _ShineLogo({required this.asset});
+  final bool dark;
+  const _ShineLogo({required this.asset, this.dark = false});
   @override
   State<_ShineLogo> createState() => _ShineLogoState();
 }
@@ -194,7 +218,11 @@ class _ShineLogoState extends State<_ShineLogo>
                   duration: const Duration(milliseconds: 220),
                   child: ImageFiltered(
                     imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                    child: _image(color: const Color(0xFF7CC4FF)),
+                    child: _image(
+                      color: widget.dark
+                          ? const Color(0xFF34D399)
+                          : const Color(0xFF7CC4FF),
+                    ),
                   ),
                 ),
               ),
@@ -295,7 +323,12 @@ class _SearchIconButtonState extends State<_SearchIconButton> {
 class _BlueButton extends StatefulWidget {
   final String label;
   final VoidCallback? onTap;
-  const _BlueButton({required this.label, required this.onTap});
+  final Tokens tokens;
+  const _BlueButton({
+    required this.label,
+    required this.onTap,
+    required this.tokens,
+  });
   @override
   State<_BlueButton> createState() => _BlueButtonState();
 }
@@ -304,8 +337,14 @@ class _BlueButtonState extends State<_BlueButton> {
   bool _hover = false;
   @override
   Widget build(BuildContext context) {
+    final t = widget.tokens;
     final enabled = widget.onTap != null;
     final hover = _hover && enabled;
+    final colors = !enabled
+        ? t.accentDisabledGradient
+        : hover
+        ? t.accentHoverGradient
+        : t.accentGradient;
     return MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hover = true),
@@ -318,21 +357,28 @@ class _BlueButtonState extends State<_BlueButton> {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: !enabled
-                ? const [Color(0xFF93C5FD), Color(0xFFBFDBFE)]
-                : hover
-                ? const [Color(0xFF3B82F6), Color(0xFF60A5FA)]
-                : Tokens.blueGradient,
+            colors: colors,
           ),
           borderRadius: BorderRadius.circular(12),
+          border: t.dark
+              ? Border.all(
+                  color: enabled
+                      ? t.accentBorder
+                      : const Color.fromRGBO(167, 243, 208, 0.12),
+                )
+              : null,
           boxShadow: [
             BoxShadow(
-              color: const Color(
-                0xFF2563EB,
-              ).withValues(alpha: hover ? 0.55 : 0.35),
+              color: t.accentShadow.withValues(alpha: hover ? 0.55 : 0.35),
               blurRadius: hover ? 16 : 10,
               offset: Offset(0, hover ? 6 : 4),
             ),
+            if (t.dark && enabled)
+              const BoxShadow(
+                color: Color.fromRGBO(190, 255, 230, 0.16),
+                blurRadius: 10,
+                spreadRadius: 1,
+              ),
           ],
         ),
         child: Material(
@@ -348,10 +394,19 @@ class _BlueButtonState extends State<_BlueButton> {
                 widthFactor: 1,
                 child: Text(
                   widget.label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
                     color: Colors.white,
+                    shadows: t.dark
+                        ? const [
+                            Shadow(
+                              color: Color(0x66002218),
+                              blurRadius: 8,
+                              offset: Offset(0, 1),
+                            ),
+                          ]
+                        : null,
                   ),
                 ),
               ),
@@ -368,10 +423,12 @@ class _BlueButtonState extends State<_BlueButton> {
 class _FolderChip extends StatefulWidget {
   final String name;
   final String path;
+  final Tokens tokens;
   final VoidCallback onRemove;
   const _FolderChip({
     required this.name,
     required this.path,
+    required this.tokens,
     required this.onRemove,
   });
   @override
@@ -382,6 +439,7 @@ class _FolderChipState extends State<_FolderChip> {
   bool _hover = false;
   @override
   Widget build(BuildContext context) {
+    final t = widget.tokens;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -396,16 +454,13 @@ class _FolderChipState extends State<_FolderChip> {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: _hover
-                ? const [Color(0xFF3B82F6), Color(0xFF60A5FA)]
-                : Tokens.blueGradient,
+            colors: _hover ? t.accentHoverGradient : t.accentGradient,
           ),
           borderRadius: BorderRadius.circular(12),
+          border: t.dark ? Border.all(color: t.accentBorder) : null,
           boxShadow: [
             BoxShadow(
-              color: const Color(
-                0xFF2563EB,
-              ).withValues(alpha: _hover ? 0.55 : 0.35),
+              color: t.accentShadow.withValues(alpha: _hover ? 0.55 : 0.35),
               blurRadius: _hover ? 16 : 10,
               offset: Offset(0, _hover ? 6 : 4),
             ),
@@ -552,7 +607,7 @@ class _FolderStackState extends State<_FolderStack> {
   Widget _menuCard() {
     final t = widget.tokens;
     return Material(
-      color: t.dark ? const Color(0xFF16233D) : const Color(0xFFE6EEF6),
+      color: t.dark ? const Color(0xFF081C16) : const Color(0xFFE6EEF6),
       elevation: 18,
       shadowColor: Colors.black.withValues(alpha: 0.45),
       borderRadius: BorderRadius.circular(16),
@@ -661,10 +716,10 @@ class _FolderStackState extends State<_FolderStack> {
             width: 244,
             height: 44,
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: Tokens.blueGradient,
+                colors: widget.tokens.accentGradient,
               ),
               borderRadius: BorderRadius.circular(12),
             ),
@@ -724,15 +779,18 @@ class _FolderStackState extends State<_FolderStack> {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: _hover || open
-                              ? const [Color(0xFF3B82F6), Color(0xFF60A5FA)]
-                              : Tokens.blueGradient,
+                              ? widget.tokens.accentHoverGradient
+                              : widget.tokens.accentGradient,
                         ),
                         borderRadius: BorderRadius.circular(12),
+                        border: widget.tokens.dark
+                            ? Border.all(color: widget.tokens.accentBorder)
+                            : null,
                         boxShadow: [
                           BoxShadow(
-                            color: const Color(
-                              0xFF2563EB,
-                            ).withValues(alpha: _hover ? 0.55 : 0.35),
+                            color: widget.tokens.accentShadow.withValues(
+                              alpha: _hover ? 0.55 : 0.35,
+                            ),
                             blurRadius: _hover ? 16 : 10,
                             offset: Offset(0, _hover ? 6 : 4),
                           ),
@@ -773,10 +831,12 @@ class _FolderStackState extends State<_FolderStack> {
                             ),
                             child: Text(
                               fa(widget.folders.length),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
-                                color: Color(0xFF2563EB),
+                                color: widget.tokens.dark
+                                    ? const Color(0xFF047857)
+                                    : const Color(0xFF2563EB),
                               ),
                             ),
                           ),

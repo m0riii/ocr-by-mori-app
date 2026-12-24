@@ -451,7 +451,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                     ),
                   ),
                 ),
-                if (badge) ...[const SizedBox(width: 8), const _NewBadge()],
+                if (badge) ...[
+                  const SizedBox(width: 8),
+                  _NewBadge(dark: t.dark),
+                ],
               ],
             ),
           ],

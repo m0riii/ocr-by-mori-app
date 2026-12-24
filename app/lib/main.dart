@@ -258,6 +258,8 @@ class L10n {
         '🗂 نمایش متن با چیدمان اصلی فایل\n🔑 فعال‌سازی یک‌ساله بعد از ۳۰ روز رایگان\n🛠 رفع باگ‌های جزئی',
     'whatsNew100':
         '🎉 نسخهٔ رسمی ۱٫۰\n🗂 نمایش متن با چیدمان اصلی فایل\n🛠 رفع باگ‌های جزئی و روان‌تر شدن برنامه',
+    'whatsNew101':
+        '🎨 تم تیرهٔ زمردی-شیشه‌ای تازه\n📦 یک راه‌انداز تمیز با پوشهٔ مخفیِ فایل‌ها\n🛠 رفع باگ‌های جزئی',
     'layoutView': 'چیدمان اصلی',
     'plainView': 'متن ساده',
     'layoutLoading': 'در حال ساخت چیدمان این صفحه…',
@@ -484,6 +486,8 @@ class L10n {
         '🗂 Text view with the original file layout\n🔑 One-year activation after 30 free days\n🛠 Minor bug fixes',
     'whatsNew100':
         '🎉 Official version 1.0\n🗂 Text view with the original file layout\n🛠 Minor bug fixes and a smoother app',
+    'whatsNew101':
+        '🎨 Fresh emerald liquid-glass dark theme\n📦 One clean launcher with a hidden app-files folder\n🛠 Minor fixes',
     'layoutView': 'Original layout',
     'plainView': 'Plain text',
     'layoutLoading': 'Building this page layout…',
@@ -537,58 +541,103 @@ String backendText(String text) {
 const _hitStart = '\u0001';
 const _hitEnd = '\u0002';
 
-/// Theme tokens from the approved sample / v0.5 mockups.
+/// Theme tokens: light blue (unchanged) and dark emerald liquid glass
+/// matching the approved v1.0.1 design preview (`#030a08`/`#071611`
+/// obsidian-emerald base, `#10b981`/`#34d399` glossy accent, frosted
+/// emerald-tinted glass panels with thin `rgba(52,211,153,0.22)`
+/// specular borders, `#f4fbf8` text and `#9bb5aa` muted mint-gray).
 class Tokens {
   final bool dark;
   const Tokens(this.dark);
   List<Color> get bgGradient => dark
-      ? const [Color(0xFF0B1220), Color(0xFF1E293B), Color(0xFF1E1B4B)]
+      ? const [Color(0xFF030A08), Color(0xFF05120D), Color(0xFF071611)]
       : const [Color(0xFFDCE6F0), Color(0xFFD0DCEA), Color(0xFFC2D2E2)];
-  Color get textPrimary => dark ? Colors.white : const Color(0xFF2E3440);
+  Color get textPrimary =>
+      dark ? const Color(0xFFF4FBF8) : const Color(0xFF2E3440);
   Color get textBody =>
-      dark ? const Color(0xFFCBD5E1) : const Color(0xFF454C59);
+      dark ? const Color(0xFFD3E9DF) : const Color(0xFF454C59);
   Color get textMuted =>
-      dark ? const Color(0xFF94A3B8) : const Color(0xFF6B7280);
-  Color get accent => dark ? const Color(0xFF60A5FA) : const Color(0xFF3B6EA5);
+      dark ? const Color(0xFF9BB5AA) : const Color(0xFF6B7280);
+  Color get accent => dark ? const Color(0xFF34D399) : const Color(0xFF3B6EA5);
   Color get fieldBg => dark
-      ? const Color.fromRGBO(255, 255, 255, 0.08)
+      ? const Color.fromRGBO(16, 56, 44, 0.55)
       : const Color(0xFFE6EEF6);
   Color get fieldBorder => dark
-      ? const Color.fromRGBO(255, 255, 255, 0.16)
+      ? const Color.fromRGBO(52, 211, 153, 0.22)
       : const Color(0xFFB4C6D8);
+  // Frosted glass fills for the dark theme (top light -> bottom
+  // deep emerald); flat tokens in light theme keep it unchanged.
+  List<Color> get fieldGradient => dark
+      ? const [
+          Color.fromRGBO(22, 66, 52, 0.62),
+          Color.fromRGBO(8, 28, 22, 0.72),
+        ]
+      : const [Color(0xFFE6EEF6), Color(0xFFE6EEF6)];
   Color get chipBg => dark
-      ? const Color.fromRGBO(255, 255, 255, 0.08)
+      ? const Color.fromRGBO(16, 52, 41, 0.55)
       : const Color(0xFFE6EEF6);
   Color get chipBorder => dark
-      ? const Color.fromRGBO(255, 255, 255, 0.14)
+      ? const Color.fromRGBO(52, 211, 153, 0.20)
       : const Color(0xFFBCCFDF);
   Color get cardBg => dark
-      ? const Color.fromRGBO(255, 255, 255, 0.07)
+      ? const Color.fromRGBO(11, 36, 28, 0.58)
       : const Color(0xFFE6EEF6);
   Color get cardBorder => dark
-      ? const Color.fromRGBO(255, 255, 255, 0.14)
+      ? const Color.fromRGBO(52, 211, 153, 0.22)
       : const Color(0xFFB4C6D8);
+  List<Color> get cardGradient => dark
+      ? const [
+          Color.fromRGBO(18, 58, 46, 0.62),
+          Color.fromRGBO(7, 25, 20, 0.74),
+        ]
+      : const [Color(0xFFE6EEF6), Color(0xFFE6EEF6)];
   Color get selectedBg =>
-      dark ? const Color(0xFF1E2A45) : const Color(0xFFCFE0F0);
+      dark ? const Color(0xFF0E3327) : const Color(0xFFCFE0F0);
+  List<Color> get selectedGradient => dark
+      ? const [
+          Color.fromRGBO(22, 84, 64, 0.78),
+          Color.fromRGBO(9, 40, 31, 0.86),
+        ]
+      : const [Color(0xFFCFE0F0), Color(0xFFCFE0F0)];
   Color get highlightBg =>
-      dark ? const Color.fromRGBO(251, 191, 36, 0.35) : const Color(0xFFF2DFA7);
+      dark ? const Color.fromRGBO(16, 185, 129, 0.42) : const Color(0xFFF2DFA7);
   Color get iconBtnBg => dark
-      ? const Color.fromRGBO(255, 255, 255, 0.08)
+      ? const Color.fromRGBO(16, 52, 41, 0.55)
       : const Color(0xFFE6EEF6);
-  Color get iconColor => dark ? Colors.white : const Color(0xFF374151);
+  Color get iconColor => dark ? const Color(0xFFE8FFF6) : const Color(0xFF374151);
   // Solid bg for floating controls over the page image. cardBg is
-  // translucent white in dark mode; withValues(alpha:.92) on it made
-  // a near-white pill with white icons (Mori's zoom bug, v0.9.7).
+  // translucent in dark mode; withValues(alpha:.92) on it made a
+  // near-white pill with white icons (Mori's zoom bug, v0.9.7).
   Color get floatingBg =>
-      dark ? const Color(0xF2242935) : const Color(0xF2E6EEF6);
+      dark ? const Color(0xF20A211B) : const Color(0xF2E6EEF6);
+  // Dialog surface: deep emerald glass in dark, unchanged in light.
+  Color get dialogBg =>
+      dark ? const Color(0xF2091D17) : const Color(0xFFE6EEF6);
+  // Glossy emerald accent gradients in dark, original blue in light.
+  List<Color> get accentGradient => dark
+      ? const [Color(0xFF34D399), Color(0xFF0B9E72)]
+      : blueGradient;
+  List<Color> get accentHoverGradient => dark
+      ? const [Color(0xFF63EBBE), Color(0xFF10B981)]
+      : const [Color(0xFF3B82F6), Color(0xFF60A5FA)];
+  List<Color> get accentDisabledGradient => dark
+      ? const [Color(0xFF1F6B55), Color(0xFF175244)]
+      : const [Color(0xFF93C5FD), Color(0xFFBFDBFE)];
+  Color get accentShadow =>
+      dark ? const Color(0xFF10B981) : const Color(0xFF2563EB);
+  Color get accentBorder => dark
+      ? const Color.fromRGBO(167, 243, 208, 0.42)
+      : const Color.fromRGBO(255, 255, 255, 0.0);
   static const blueGradient = [Color(0xFF2563EB), Color(0xFF3B82F6)];
 }
 
-/// Small blue pill shown next to a section (or on the settings gear)
-/// when an app/engine update is available: «جدید» / "NEW".
+/// Small pill shown next to a section (or on the settings gear) when an
+/// app/engine update is available: «جدید» / "NEW". Blue in light mode,
+/// emerald in the dark theme.
 class _NewBadge extends StatelessWidget {
   final bool compact;
-  const _NewBadge({this.compact = false});
+  final bool dark;
+  const _NewBadge({this.compact = false, this.dark = false});
 
   @override
   Widget build(BuildContext context) {
@@ -598,21 +647,21 @@ class _NewBadge extends StatelessWidget {
         vertical: compact ? 1 : 2,
       ),
       decoration: BoxDecoration(
-        color: const Color(0xFF3B82F6),
+        color: dark ? const Color(0xFF10B981) : const Color(0xFF3B82F6),
         borderRadius: BorderRadius.circular(999),
         border: compact ? Border.all(color: Colors.white, width: 1.2) : null,
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x553B82F6),
+            color: dark ? const Color(0x5510B981) : const Color(0x553B82F6),
             blurRadius: 6,
-            offset: Offset(0, 2),
+            offset: const Offset(0, 2),
           ),
         ],
       ),
       child: Text(
         tr('newBadge'),
         style: TextStyle(
-          color: Colors.white,
+          color: dark ? const Color(0xFF03261C) : Colors.white,
           fontSize: compact ? 8 : 11,
           fontWeight: FontWeight.w800,
           height: 1.25,
