@@ -103,7 +103,7 @@ jobs:
         run: |
           $tag = "${{ inputs.release_tag }}"
           if (-not $tag) { $tag = "${{ github.ref_name }}" }
-          $notes = "Windows (.zip) build. Extract the zip, open the folder and run **OCR by Mori.exe** — during the first launch the supporting files folder (app_files) is hidden automatically so only the app icon stays visible.`n`n- New dark emerald liquid-glass theme (light blue theme unchanged)`n- Frosted glass panels, glossy emerald buttons and search-term highlights, glowing crescent/sun theme toggle`n- Release layout v1.0.1: one clean launcher, supporting files in the hidden app_files folder"
+          $notes = "Windows (.zip) build. Extract the zip, open the folder and run **OCR by Mori.exe** — during the first launch the supporting files folder (app_files) is hidden automatically so only the app icon stays visible.`n`n- New light theme: frosted liquid-glass blue-white finish + glossy CleanMyMac-style logo`n- Organized archive library: filter chips, sort menu, list/grid views with collapsible groups`n- Offline auto-tagging of documents (electricity/utility bills, invoices, contracts, bank receipts) with manual override`n- Live 3D glass-orb status pill while indexing/converting`n- Performance: LRU preview caches, off-main-isolate base64 decoding, search race fix`n- New sky-blue 3D glass orb Windows icon (7-layer .ico)`n- Sturdier license lock: Windows Registry anchor, future-clock healing, 4-hour in-app check"
           gh release create $tag OCR-by-Mori-windows.zip --title "OCR by Mori $tag" --notes $notes 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag OCR-by-Mori-windows.zip --clobber
