@@ -191,6 +191,32 @@ def main() -> None:
     assert b"lf-marker" in lf_out
     print("payload updater CRLF normalization ok")
 
+    # Option 2 payload (v1.0.1+): launcher at the root + app_files/
+    # holding the engine and the shipped updater. prepare_updater must
+    # find app_files/engine/updater/apply-update.bat instead of falling
+    # back to the generated script (v1.0.2 updater bug: log showed
+    # "updater source=generated" for an Option 2 release zip).
+    shipped.unlink()
+    opt2 = payload / "app_files" / "engine" / "updater" / "apply-update.bat"
+    opt2.parent.mkdir(parents=True, exist_ok=True)
+    opt2_marker = b"@echo off\nrem updater started option2-marker\n" + b"y" * 300 + b"\n"
+    opt2.write_bytes(opt2_marker)
+    script_o2, args_o2, source_o2 = app_update.prepare_updater(
+        payload_dir=payload,
+        staging_dir=Path(info["staging_dir"]),
+        install_dir=Path("C:/Users/Mori/OCR by Mori"),
+        app_pid=111,
+        backend_pid=222,
+        run_id="run-o2",
+    )
+    assert source_o2 == "payload", source_o2
+    o2_out = script_o2.read_bytes()
+    assert o2_out.count(b"\n") == o2_out.count(b"\r\n") > 0, o2_out[:200]
+    assert b"option2-marker" in o2_out
+    assert args_o2[0] == str(payload) and args_o2[2].endswith("OCR by Mori")
+    assert args_o2[4:] == ["111", "222", "run-o2"], args_o2
+    print("option 2 payload updater path ok:", opt2)
+
     # The shipped template in the repo carries the full swap logic
     # and CRLF endings throughout (no bare LF).
     template_bytes = (
@@ -209,8 +235,9 @@ def main() -> None:
         assert needle in template, needle
     print("payload updater preference ok")
 
-    # Fallback: payload without updater -> generated script.
-    shipped.unlink()
+    # Fallback: payload without any updater -> generated script.
+    shipped.unlink(missing_ok=True)
+    opt2.unlink(missing_ok=True)
     script3, args3, source3 = app_update.prepare_updater(
         payload_dir=payload,
         staging_dir=Path(info["staging_dir"]),
@@ -226,17 +253,28 @@ def main() -> None:
     # Launch quoting: script AND arg paths contain spaces, so the
     # command must be one string with doubled outer quotes for
     # cmd /c (list form was mangled, updater never started).
+    log_path = Path(
+        r"C:\Users\MojiX\AppData\Roaming\OCR by Mori\update\apply-update.log"
+    )
     cmdline = app_update.updater_command(
         Path(r"C:\Users\MojiX\AppData\Roaming\OCR by Mori\update\apply-update.bat"),
         [r"C:\Users\MojiX\Downloads\OCR by Mori", "111", "run-1"],
-        Path(r"C:\Users\MojiX\AppData\Roaming\OCR by Mori\update\apply-update.log"),
+        log_path,
     )
+    # stderr goes to its OWN file: cmd must not hold apply-update.log
+    # locked (the .bat writes its "updater started" marker there).
+    expected_stderr = (
+        r"C:\Users\MojiX\AppData\Roaming\OCR by Mori\update\apply-update-stderr.log"
+    )
+    assert app_update.updater_stderr_log(log_path) == Path(expected_stderr)
     assert cmdline == (
         'cmd /c ""C:\\Users\\MojiX\\AppData\\Roaming\\OCR by Mori\\update\\apply-update.bat" '
         '"C:\\Users\\MojiX\\Downloads\\OCR by Mori" 111 run-1 '
-        '2>>"C:\\Users\\MojiX\\AppData\\Roaming\\OCR by Mori\\update\\apply-update.log""'
+        f'2>>"{expected_stderr}""'
     ), cmdline
-    print("updater launch quoting ok")
+    assert '2>>"C:\\Users\\MojiX\\AppData\\Roaming\\OCR by Mori\\update\\apply-update.log"' not in cmdline
+    assert "apply-update-stderr.log" in cmdline
+    print("updater launch quoting + separate stderr ok")
 
     # Once running the staged version, status cleans it up (no loop).
     done = app_update.staged_status(current_version=VERSION)
