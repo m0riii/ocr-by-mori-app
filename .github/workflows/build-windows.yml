@@ -2,11 +2,11 @@ name: Build Windows
 
 on:
   push:
-    tags: ["v0.6"]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Create a GitHub Release with this tag (e.g. v0.6). Leave empty for a plain build artifact."
+        description: "Create a GitHub Release with this tag (e.g. v1.0.1). Leave empty for a plain build artifact."
         required: false
         default: ""
 
@@ -65,13 +65,36 @@ jobs:
       - name: Assemble OCR by Mori folder
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path 'dist/OCR by Mori/engine' | Out-Null
-          Copy-Item 'flutter_app/build/windows/x64/runner/Release/*' 'dist/OCR by Mori/' -Recurse -Force
-          Rename-Item 'dist/OCR by Mori/ocr_by_mori.exe' 'OCR by Mori.exe'
-          Copy-Item 'backend/dist/ocr-backend/*' 'dist/OCR by Mori/engine/' -Recurse -Force
-          Copy-Item 'backend/ketab_models' 'dist/OCR by Mori/engine/ketab_models' -Recurse -Force
-          Copy-Item 'updater' 'dist/OCR by Mori/engine/updater' -Recurse -Force
-          Compress-Archive -Path 'dist/OCR by Mori' -DestinationPath 'OCR-by-Mori-windows.zip'
+          # v1.0.1 packaging (Option 2): one clean visible launcher at
+          # the root and every supporting file (Flutter DLLs, data/,
+          # OCR engine + models) tucked inside app_files/. The launcher
+          # marks app_files hidden on first run.
+          $root = 'dist/OCR by Mori'
+          $appDir = Join-Path $root 'app_files'
+          New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'engine') | Out-Null
+          Copy-Item 'flutter_app/build/windows/x64/runner/Release/*' "$appDir/" -Recurse -Force
+          Rename-Item "$appDir/ocr_by_mori.exe" 'OCR by Mori.exe'
+          Copy-Item 'backend/dist/ocr-backend/*' "$appDir/engine/" -Recurse -Force
+          Copy-Item 'backend/ketab_models' "$appDir/engine/ketab_models" -Recurse -Force
+          Copy-Item 'updater' "$appDir/engine/updater" -Recurse -Force
+          # Tiny native launcher: .NET WinExe (no console flash) with the
+          # app icon, no extra runtime to ship on Windows.
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) {
+            $found = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET') -Recurse -Filter csc.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $csc = $found.FullName }
+          }
+          if (-not (Test-Path $csc)) { throw 'csc.exe not found on the runner' }
+          $launcherOut = Join-Path (Resolve-Path $root).Path 'OCR by Mori.exe'
+          $icon = (Resolve-Path 'flutter_app\windows\runner\resources\app_icon.ico').Path
+          $launcherSrc = (Resolve-Path 'launcher\OcrByMoriLauncher.cs').Path
+          & $csc /nologo /target:winexe /optimize+ /r:System.Windows.Forms.dll "/out:$launcherOut" "/win32icon:$icon" "$launcherSrc"
+          if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
+          foreach ($must in @("$root\OCR by Mori.exe", "$appDir\OCR by Mori.exe", "$appDir\engine\ocr-backend.exe", "$appDir\data")) {
+            if (-not (Test-Path $must)) { throw "missing in package: $must" }
+          }
+          Get-ChildItem $root | Format-Table Name, Length
+          Compress-Archive -Path 'dist/OCR by Mori' -DestinationPath 'OCR-by-Mori-windows.zip' -Force
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         shell: pwsh
@@ -80,7 +103,8 @@ jobs:
         run: |
           $tag = "${{ inputs.release_tag }}"
           if (-not $tag) { $tag = "${{ github.ref_name }}" }
-          gh release create $tag OCR-by-Mori-windows.zip --title "OCR by Mori $tag" --notes "Windows (.zip) build. v0.6: Flutter UI, Ketab OCR 1.7.0 engine (reader v10), in-app engine updates from Settings." 2>$null
+          $notes = "Windows (.zip) build. Extract the zip, open the folder and run **OCR by Mori.exe** — during the first launch the supporting files folder (app_files) is hidden automatically so only the app icon stays visible.`n`n- New dark emerald liquid-glass theme (light blue theme unchanged)`n- Frosted glass panels, glossy emerald buttons and search-term highlights, glowing crescent/sun theme toggle`n- Release layout v1.0.1: one clean launcher, supporting files in the hidden app_files folder"
+          gh release create $tag OCR-by-Mori-windows.zip --title "OCR by Mori $tag" --notes $notes 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag OCR-by-Mori-windows.zip --clobber
           }
@@ -90,8 +114,3 @@ jobs:
           name: OCR-by-Mori-windows-test
           path: OCR-by-Mori-windows.zip
           retention-days: 3
-
-
-
-
-
