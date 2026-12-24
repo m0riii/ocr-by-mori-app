@@ -512,9 +512,34 @@ class Backend:
 
     # archive / viewer
     def cmd_archive_list(self, _p: dict) -> dict:
+        # v1.0.2: lazy one-time backfill of the offline document tags
+        # for rows indexed before the classifier existed (fast: only
+        # files still missing doc_type are touched, once per run).
+        if not getattr(self, "_doc_backfill_done", False):
+            self._doc_backfill_done = True
+            try:
+                with self._index_lock:
+                    n = self.index.backfill_doc_types()
+                if n:
+                    applog.info("index", f"doc_type backfill tagged={n}")
+            except Exception as exc:  # noqa: BLE001
+                applog.warn("index", f"doc_type backfill failed: {exc!r}")
         with self._index_lock:
             files = self.index.list_files()
         return {"files": files, "books": archive_store.load_archive()}
+
+    def cmd_set_doc_type(self, p: dict) -> dict:
+        """Manual document-type override from the archive card menu.
+
+        params: file_id, doc_type (a known code, '' to clear, or 'auto'
+        to return the file to the automatic classifier).
+        """
+        file_id = int(p["file_id"])
+        with self._index_lock:
+            row = self.index.set_doc_type(file_id, p.get("doc_type"))
+        if row is None:
+            raise ValueError("file not found")
+        return {"file": row}
 
     def cmd_get_book_pages(self, p: dict) -> dict:
         file_id = int(p["file_id"])
