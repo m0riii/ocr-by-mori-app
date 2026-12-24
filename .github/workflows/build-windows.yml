@@ -47,7 +47,11 @@ jobs:
         working-directory: flutter_app
         run: |
           flutter pub get
-          flutter build windows --release
+          # v1.0.3: never tree-shake icons on Windows. Flutter 3.50's
+          # desktop icon tree-shaker shrank MaterialIcons-Regular.otf to
+          # a ~6 KB subset and every Material icon rendered as a tofu
+          # box (□) in v1.0.2. Ship the full font instead.
+          flutter build windows --release --no-tree-shake-icons
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -93,6 +97,25 @@ jobs:
           foreach ($must in @("$root\OCR by Mori.exe", "$appDir\OCR by Mori.exe", "$appDir\engine\ocr-backend.exe", "$appDir\data")) {
             if (-not (Test-Path $must)) { throw "missing in package: $must" }
           }
+          # v1.0.3 post-build guard: the full MaterialIcons font MUST be
+          # in app_files/data/flutter_assets/fonts/ and listed in
+          # FontManifest.json, or every icon renders as a □ box.
+          $assetsDir = Join-Path $appDir 'data\flutter_assets'
+          $miFont = Join-Path $assetsDir 'fonts\MaterialIcons-Regular.otf'
+          $miManifest = Join-Path $assetsDir 'FontManifest.json'
+          if (-not (Test-Path $miFont)) { throw "MaterialIcons font missing from package: $miFont" }
+          $miSize = (Get-Item $miFont).Length
+          if ($miSize -lt 51200) { throw "MaterialIcons-Regular.otf is only $miSize bytes (icon tree-shaking dropped the icons)" }
+          if (-not (Test-Path $miManifest)) { throw "FontManifest.json missing from package: $miManifest" }
+          $miFamilies = Get-Content $miManifest -Raw | ConvertFrom-Json
+          $miFamily = $miFamilies | Where-Object { $_.family -eq 'MaterialIcons' }
+          if (-not $miFamily) { throw 'FontManifest.json has no MaterialIcons family' }
+          $miAsset = @($miFamily.fonts)[0].asset
+          if ($miAsset -ne 'fonts/MaterialIcons-Regular.otf') { throw "unexpected MaterialIcons asset path: $miAsset" }
+          $miBytes = [IO.File]::ReadAllBytes($miFont)
+          $miMagic = [Text.Encoding]::ASCII.GetString($miBytes, 0, 4)
+          if ($miMagic -ne 'OTTO' -and $miMagic -ne "`0`1`0`0") { throw "MaterialIcons-Regular.otf has an invalid header: $miMagic" }
+          Write-Host "MaterialIcons font OK: $miSize bytes, FontManifest asset $miAsset"
           Get-ChildItem $root | Format-Table Name, Length
           Compress-Archive -Path 'dist/OCR by Mori' -DestinationPath 'OCR-by-Mori-windows.zip' -Force
       - name: Publish release
@@ -103,7 +126,7 @@ jobs:
         run: |
           $tag = "${{ inputs.release_tag }}"
           if (-not $tag) { $tag = "${{ github.ref_name }}" }
-          $notes = "Windows (.zip) build. Extract the zip, open the folder and run **OCR by Mori.exe** — during the first launch the supporting files folder (app_files) is hidden automatically so only the app icon stays visible.`n`n- New light theme: frosted liquid-glass blue-white finish + glossy CleanMyMac-style logo`n- Organized archive library: filter chips, sort menu, list/grid views with collapsible groups`n- Offline auto-tagging of documents (electricity/utility bills, invoices, contracts, bank receipts) with manual override`n- Live 3D glass-orb status pill while indexing/converting`n- Performance: LRU preview caches, off-main-isolate base64 decoding, search race fix`n- New sky-blue 3D glass orb Windows icon (7-layer .ico)`n- Sturdier license lock: Windows Registry anchor, future-clock healing, 4-hour in-app check"
+          $notes = "Windows (.zip) build. Extract the zip, open the folder and run **OCR by Mori.exe** — during the first launch the supporting files folder (app_files) is hidden automatically so only the app icon stays visible.`n`n- Fixed all missing Material icons (no more □ boxes): the full MaterialIcons font is now bundled (no icon tree-shaking on Windows)`n- Fixed the in-app updater: cmd no longer locks apply-update.log (stderr goes to apply-update-stderr.log) and the Option 2 app_files updater path is found`n- Cleaner RTL spacing in the archive filter bar (همهٔ برچسب‌ها) and PDF section header"
           gh release create $tag OCR-by-Mori-windows.zip --title "OCR by Mori $tag" --notes $notes 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release upload $tag OCR-by-Mori-windows.zip --clobber
