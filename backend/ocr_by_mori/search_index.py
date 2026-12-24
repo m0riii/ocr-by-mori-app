@@ -19,6 +19,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+from . import classifier
 from .layout import decode_layout, encode_layout
 from .paths import app_data_dir
 
@@ -41,7 +42,9 @@ CREATE TABLE IF NOT EXISTS files (
     epub TEXT,
     html TEXT,
     searchable_pdf TEXT,
-    text_file TEXT
+    text_file TEXT,
+    doc_type TEXT,                    -- v1.0.2 offline classifier tag (nullable)
+    doc_type_manual INTEGER DEFAULT 0 -- 1 = user set/cleared it by hand
 );
 CREATE TABLE IF NOT EXISTS page_text (
     file_id INTEGER NOT NULL,
@@ -128,6 +131,18 @@ class SearchIndex:
             # v0.9.7 layout-preserving view; old rows stay NULL and
             # the viewer falls back to plain text (no forced reindex).
             self.conn.execute("ALTER TABLE page_text ADD COLUMN layout BLOB")
+        # v1.0.2 offline document classifier: safe ALTER TABLE migration
+        # for indexes created before the columns existed (never forces
+        # a reindex; existing rows are backfilled lazily).
+        fcols = {
+            r[1] for r in self.conn.execute("PRAGMA table_info(files)")
+        }
+        if "doc_type" not in fcols:
+            self.conn.execute("ALTER TABLE files ADD COLUMN doc_type TEXT")
+        if "doc_type_manual" not in fcols:
+            self.conn.execute(
+                "ALTER TABLE files ADD COLUMN doc_type_manual INTEGER DEFAULT 0"
+            )
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.commit()
 
@@ -248,6 +263,81 @@ class SearchIndex:
                     file_id,
                 ),
             )
+            # v1.0.2: auto-tag newly indexed text unless the user chose
+            # the tag by hand (manual override always wins).
+            row = self.conn.execute(
+                "SELECT doc_type_manual FROM files WHERE id=?", (file_id,)
+            ).fetchone()
+            if not (row and row[0]):
+                self.conn.execute(
+                    "UPDATE files SET doc_type=? WHERE id=?",
+                    (classifier.classify_pages(page_texts), file_id),
+                )
+
+    # ---------- offline document classifier (v1.0.2) ----------
+    def set_doc_type(self, file_id: int, doc_type: str | None) -> dict | None:
+        """User override: a known code, empty/None to clear, or 'auto'
+        to hand the file back to the automatic classifier."""
+        value = (doc_type or "").strip()
+        if value == "auto":
+            pages = [
+                r["text"]
+                for r in self.conn.execute(
+                    "SELECT text FROM page_text WHERE file_id=? "
+                    "ORDER BY page LIMIT 5",
+                    (file_id,),
+                ).fetchall()
+            ]
+            self.conn.execute(
+                "UPDATE files SET doc_type=?, doc_type_manual=0 WHERE id=?",
+                (classifier.classify_pages(pages), file_id),
+            )
+        else:
+            if value and value not in classifier.DOC_TYPES:
+                raise ValueError(f"unknown doc_type: {value}")
+            self.conn.execute(
+                "UPDATE files SET doc_type=?, doc_type_manual=1 WHERE id=?",
+                (value or None, file_id),
+            )
+        self.conn.commit()
+        return self.file_row_by_id(file_id)
+
+    def file_row_by_id(self, file_id: int) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM files WHERE id=?", (file_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def backfill_doc_types(self, limit: int = 2000) -> int:
+        """Lazy one-time pass over old rows: classify done files whose
+        doc_type is still NULL (rows the user cleared are skipped
+        because their doc_type_manual=1). Returns newly tagged count."""
+        rows = self.conn.execute(
+            "SELECT id FROM files WHERE status='done' AND doc_type IS NULL "
+            "AND COALESCE(doc_type_manual, 0)=0 ORDER BY id LIMIT ?",
+            (limit,),
+        ).fetchall()
+        updated = 0
+        for r in rows:
+            pages = [
+                p["text"]
+                for p in self.conn.execute(
+                    "SELECT text FROM page_text WHERE file_id=? "
+                    "ORDER BY page LIMIT 5",
+                    (r["id"],),
+                ).fetchall()
+            ]
+            doc_type = classifier.classify_pages(pages)
+            if not doc_type:
+                continue
+            self.conn.execute(
+                "UPDATE files SET doc_type=? WHERE id=? AND doc_type IS NULL",
+                (doc_type, r["id"]),
+            )
+            updated += 1
+        if updated:
+            self.conn.commit()
+        return updated
 
     def _vacuum_fts(self) -> None:
         # Drop FTS rows whose file row is gone (keeps the index small).
@@ -375,7 +465,7 @@ class SearchIndex:
         if not match:
             return []
         sql = """
-            SELECT f.id AS file_id, f.path, f.title, f.pages, s.page,
+            SELECT f.id AS file_id, f.path, f.title, f.pages, f.doc_type, s.page,
                    pt.label AS sheet_label,
                    snippet(fts, 2, char(1), char(2), '…', 16) AS snippet
             FROM fts s JOIN files f ON f.id = s.file_id
@@ -419,7 +509,7 @@ class SearchIndex:
         placeholders = ",".join("?" * len(file_ids))
         match_any = " OR ".join(f"({g})" for g in groups)
         sql = f"""
-            SELECT f.id AS file_id, f.path, f.title, f.pages, s.page,
+            SELECT f.id AS file_id, f.path, f.title, f.pages, f.doc_type, s.page,
                    pt.label AS sheet_label,
                    snippet(fts, 2, char(1), char(2), '…', 16) AS snippet
             FROM fts s JOIN files f ON f.id = s.file_id

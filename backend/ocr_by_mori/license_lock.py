@@ -38,6 +38,60 @@ GRACE_DAYS = 3
 WARN_DAYS = (14, 7, 1)
 MAX_DEVICES = 4
 
+# v1.0.2 hardening: Windows Registry anchor + future-clock sanity guard.
+REG_PATH = r"Software\OCRbyMori"
+REG_FIRST_RUN = "first_run"
+REG_LAST_SEEN = "last_seen"
+# A last_seen further in the future than this is a wrong BIOS clock
+# that got written once (e.g. year jumped +2 years), not a rollback:
+# it is ignored and healed instead of locking the app expired forever.
+MAX_CLOCK_SKEW = datetime.timedelta(days=30)
+# A first_run in the future (beyond this grace) is not plausible either.
+MAX_FIRST_RUN_FUTURE = datetime.timedelta(days=1)
+
+
+def _registry_read() -> dict:
+    """Read the secondary anchor from HKCU\\Software\\OCRbyMori.
+
+    Graceful no-op off Windows or on any registry error. Kept as a
+    module-level function so tests can substitute it.
+    """
+    if sys.platform != "win32":
+        return {}
+    try:
+        import winreg
+
+        out: dict = {}
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH) as key:
+            for name in (REG_FIRST_RUN, REG_LAST_SEEN):
+                try:
+                    value, _kind = winreg.QueryValueEx(key, name)
+                except OSError:
+                    continue
+                if isinstance(value, str) and value:
+                    out[name] = value
+        return out
+    except Exception:
+        return {}
+
+
+def _registry_write(state: dict) -> None:
+    """Mirror first_run / last_seen into the registry (best effort)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER, REG_PATH, 0, winreg.KEY_SET_VALUE
+        ) as key:
+            for name in (REG_FIRST_RUN, REG_LAST_SEEN):
+                value = state.get(name)
+                if isinstance(value, str) and value:
+                    winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+    except Exception:
+        pass
+
 
 def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc)
@@ -93,18 +147,41 @@ def _load_state(now: datetime.datetime) -> dict:
             state = {}
     except Exception:
         state = {}
-    first = _parse_iso(state.get("first_run"))
-    last = _parse_iso(state.get("last_seen"))
-    if first is None:
-        first = now
-        state["first_run"] = now.isoformat()
+    reg = _registry_read() or {}
+    # first_run: earliest *plausible* value across the JSON state file
+    # and the registry anchor, so deleting license_state.json alone
+    # cannot restart the 30-day trial.
+    first_candidates = []
+    for raw in (state.get("first_run"), reg.get(REG_FIRST_RUN)):
+        dt = _parse_iso(raw)
+        if dt is None or dt.year < 2000:
+            continue
+        if dt > now + MAX_FIRST_RUN_FUTURE:
+            continue  # written while the clock was wildly wrong
+        first_candidates.append(dt)
+    first = min(first_candidates) if first_candidates else now
+    state["first_run"] = first.isoformat()
+    # last_seen: latest plausible value (JSON or registry). A value far
+    # in the future is ignored/healed instead of locking the app.
+    last_candidates = []
+    for raw in (state.get("last_seen"), reg.get(REG_LAST_SEEN)):
+        dt = _parse_iso(raw)
+        if dt is None or dt.year < 2000:
+            continue
+        if dt > now + MAX_CLOCK_SKEW:
+            continue  # wrong future clock reading -> heal, do not lock
+        last_candidates.append(dt)
+    last = max(last_candidates) if last_candidates else None
     # Clock rolled back well before the last time we ran: do not let
     # the trial stretch; treat "now" as last_seen for trial math.
     rolled_back = bool(last and now < last - datetime.timedelta(days=1))
     effective_now = last if (rolled_back and last) else now
     if last is None or now > last:
         state["last_seen"] = now.isoformat()
+    else:
+        state["last_seen"] = last.isoformat()
     _save_state(state)
+    _registry_write(state)
     return {
         "first_run": first,
         "effective_now": effective_now,
