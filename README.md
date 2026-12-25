@@ -19,6 +19,12 @@
 ![انتقال فایل](screenshots/transfer.png)
 ![نمایش متن](screenshots/text-view.png)
 
+<p align="center">
+  <a href="screenshots/live-ocr-orb.png"><img src="screenshots/live-ocr-orb.png" alt="OCR by Mori — گوی زندهٔ وضعیت OCR در حالت زمردی-تیره" width="86%" /></a>
+</p>
+
+گوی زندهٔ وضعیت OCR در حال پردازش سند — پیش‌نمایش حالت زمردی-تیره
+
 ## دانلود
 
 [🪟 دانلود نسخه ویندوز](https://github.com/m0riii/ocr-by-mori-app/releases/latest/download/OCR-by-Mori-windows.zip)
