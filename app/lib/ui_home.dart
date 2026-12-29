@@ -62,6 +62,7 @@ class _OcrAppState extends State<OcrApp> {
   String _archiveFilter = 'all'; // all | pdf | image | excel
   String _archiveSort = 'newest'; // newest | name | type | size
   bool _archiveGrid = true;
+  bool _copyFlash = false; // copy button briefly shows the green check
   String? _archiveDocFilter; // null = every doc-type tag
   final _collapsedGroups = <String>{};
   StreamSubscription<BackendEvent>? _eventSub;
@@ -1173,7 +1174,6 @@ class _OcrAppState extends State<OcrApp> {
         subtitle = currentFile;
       }
     }
-    final pct = fa((fraction * 100).round());
     return _GlassCard(
       tokens: t,
       radius: 18,
@@ -1216,8 +1216,9 @@ class _OcrAppState extends State<OcrApp> {
             ),
           ),
           const SizedBox(width: 10),
-          Text(
-            '$pct٪',
+          _RollingNumber(
+            value: (fraction * 100).round(),
+            suffix: '٪',
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
@@ -1323,7 +1324,9 @@ class _OcrAppState extends State<OcrApp> {
         padding: const EdgeInsetsDirectional.only(end: 18, bottom: 4),
         itemCount: _results.length,
         separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (ctx, i) => _ResultCard(
+        itemBuilder: (ctx, i) => _RiseIn(
+          index: i,
+          child: _ResultCard(
           tokens: t,
           result: _results[i],
           selected: _selectedResultIndex == i,
@@ -1337,6 +1340,7 @@ class _OcrAppState extends State<OcrApp> {
               query: _query,
             );
           },
+          ),
         ),
       ),
     );
@@ -1662,7 +1666,9 @@ class _OcrAppState extends State<OcrApp> {
     ),
   }) {
     final shape = BorderRadius.circular(999);
-    final content = Container(
+    final content = AnimatedContainer(
+      duration: const Duration(milliseconds: 320),
+      curve: _appleEase,
       padding: padding,
       decoration: BoxDecoration(
         gradient: active
@@ -1910,21 +1916,43 @@ class _OcrAppState extends State<OcrApp> {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: t.chipBorder),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            child: Stack(
               children: [
-                _viewToggleItem(
-                  icon: Icons.grid_view_rounded,
-                  active: _archiveGrid,
-                  tooltip: tr('viewGrid'),
-                  onTap: () => setState(() => _archiveGrid = true),
+                AnimatedPositionedDirectional(
+                  duration: const Duration(milliseconds: 380),
+                  curve: _springEase,
+                  start: _archiveGrid ? 0 : 35,
+                  top: 0,
+                  child: Container(
+                    width: 32,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: t.accentGradient,
+                      ),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 3),
-                _viewToggleItem(
-                  icon: Icons.view_list_rounded,
-                  active: !_archiveGrid,
-                  tooltip: tr('viewList'),
-                  onTap: () => setState(() => _archiveGrid = false),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _viewToggleItem(
+                      icon: Icons.grid_view_rounded,
+                      active: _archiveGrid,
+                      tooltip: tr('viewGrid'),
+                      onTap: () => setState(() => _archiveGrid = true),
+                    ),
+                    const SizedBox(width: 3),
+                    _viewToggleItem(
+                      icon: Icons.view_list_rounded,
+                      active: !_archiveGrid,
+                      tooltip: tr('viewList'),
+                      onTap: () => setState(() => _archiveGrid = false),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1952,20 +1980,16 @@ class _OcrAppState extends State<OcrApp> {
           child: Container(
             width: 32,
             height: 30,
-            decoration: BoxDecoration(
-              gradient: active
-                  ? LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: t.accentGradient,
-                    )
-                  : null,
-              borderRadius: shape,
-            ),
-            child: Icon(
-              icon,
-              size: 18,
-              color: active ? Colors.white : t.textMuted,
+            decoration: BoxDecoration(borderRadius: shape),
+            child: AnimatedScale(
+              scale: active ? 1.12 : 1.0,
+              duration: const Duration(milliseconds: 320),
+              curve: _springEase,
+              child: Icon(
+                icon,
+                size: 18,
+                color: active ? Colors.white : t.textMuted,
+              ),
             ),
           ),
         ),
@@ -2017,8 +2041,29 @@ class _OcrAppState extends State<OcrApp> {
               ),
             ),
             const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                _kindLabel(kind),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: t.textPrimary,
+                ),
+              ),
+            ),
             Text(
-              '${_kindLabel(kind)} (${fa(count)})',
+              ' (',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: t.textPrimary,
+              ),
+            ),
+            _RollingNumber(
+              value: count,
+              suffix: ')',
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
@@ -2078,7 +2123,8 @@ class _OcrAppState extends State<OcrApp> {
                 mainAxisSpacing: 14,
               ),
               itemCount: list.length,
-              itemBuilder: (ctx, i) => _archiveGridCard(list[i]),
+              itemBuilder: (ctx, i) =>
+                  _RiseIn(index: i, child: _archiveGridCard(list[i])),
             ),
           ),
         );
@@ -2232,7 +2278,9 @@ class _OcrAppState extends State<OcrApp> {
         final kind = _kindOf(row['path']);
         final title = '${row['title'] ?? row['path']}';
         final date = _friendlyDate(row['indexed_at']);
-        return _GlassCard(
+        return _RiseIn(
+          index: i,
+          child: _GlassCard(
           tokens: t,
           radius: 16,
           selected: selected,
@@ -2316,6 +2364,7 @@ class _OcrAppState extends State<OcrApp> {
               _docTypeMenuButton(row),
             ],
           ),
+          ),
         );
       },
     );
@@ -2349,6 +2398,8 @@ class _OcrAppState extends State<OcrApp> {
               Expanded(
                 child: Text(
                   '${book['title'] ?? book['path']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w700,
@@ -2398,7 +2449,7 @@ class _OcrAppState extends State<OcrApp> {
                       ),
               ),
               _blueButton(
-                label: tr('copyText'),
+                label: _copyFlash ? tr('textCopied') : tr('copyText'),
                 onTap: (book['text_file'] == null && status != 'done')
                     ? null
                     : () => unawaited(_copyBookText(book)),
@@ -2443,7 +2494,14 @@ class _OcrAppState extends State<OcrApp> {
       return;
     }
     await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) setState(() => _statusText = tr('textCopied'));
+    if (!mounted) return;
+    setState(() {
+      _statusText = tr('textCopied');
+      _copyFlash = true;
+    });
+    Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _copyFlash = false);
+    });
   }
 
   Future<void> _deleteBook(Map<String, dynamic> book) async {

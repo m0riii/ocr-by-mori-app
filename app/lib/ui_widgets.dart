@@ -1,5 +1,65 @@
 part of 'main.dart';
 
+// Motion (m&mac spirit): Apple-like easing + soft spring, used by the
+// existing hover/selection animations and the card entrance below.
+// Layout, sizes and colors are untouched — effects only.
+const Curve _appleEase = Cubic(0.22, 1, 0.36, 1);
+const Curve _springEase = Cubic(0.34, 1.35, 0.64, 1);
+
+/// Card/list entrance: staggered fade + rise with a soft spring.
+/// Transform/opacity only, so nothing reflows and text cannot spill
+/// out of its frame.
+class _RiseIn extends StatelessWidget {
+  final int index;
+  final Widget child;
+  const _RiseIn({required this.index, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final delay = (index % 8) * 45;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 430 + delay),
+      curve: _springEase,
+      builder: (context, v, child) => Opacity(
+        opacity: v.clamp(0.0, 1.0),
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - v.clamp(0.0, 1.0))),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Number that rolls/counts to its new value (percent, counts).
+class _RollingNumber extends StatelessWidget {
+  final int value;
+  final TextStyle style;
+  final String suffix;
+  const _RollingNumber({
+    required this.value,
+    required this.style,
+    this.suffix = '',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<int>(
+      tween: IntTween(begin: 0, end: value),
+      duration: const Duration(milliseconds: 650),
+      curve: _appleEase,
+      builder: (context, v, _) => Text(
+        '${fa(v)}$suffix',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
+    );
+  }
+}
+
 // Result card + shared widgets — split from main.dart for v0.8.1.
 
 /// Frosted liquid-glass card used across the home screen in both
@@ -139,7 +199,7 @@ class _GlassLogoState extends State<_GlassLogo> {
       child: AnimatedScale(
         scale: _hover ? 1.02 : 1.0,
         duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+        curve: _appleEase,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -679,11 +739,11 @@ class _SearchIconButtonState extends State<_SearchIconButton> {
             child: AnimatedScale(
               scale: _hover ? 1.18 : 1.0,
               duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOut,
+              curve: _appleEase,
               child: AnimatedRotation(
                 turns: _hover ? -0.035 : 0,
                 duration: const Duration(milliseconds: 140),
-                curve: Curves.easeOut,
+                curve: _appleEase,
                 child: Icon(
                   Icons.search,
                   size: 24,
@@ -729,7 +789,7 @@ class _BlueButtonState extends State<_BlueButton> {
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
+        curve: _appleEase,
         transform: Matrix4.translationValues(0, hover ? -1.5 : 0, 0),
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -824,7 +884,7 @@ class _FolderChipState extends State<_FolderChip> {
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
+        curve: _appleEase,
         transform: Matrix4.translationValues(0, _hover ? -1.5 : 0, 0),
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -957,7 +1017,7 @@ class _FolderStackState extends State<_FolderStack> {
               child: TweenAnimationBuilder<double>(
                 tween: Tween(begin: 0, end: 1),
                 duration: const Duration(milliseconds: 140),
-                curve: Curves.easeOut,
+                curve: _appleEase,
                 builder: (context, value, child) => Opacity(
                   opacity: value,
                   child: Transform.translate(
@@ -1083,7 +1143,7 @@ class _FolderStackState extends State<_FolderStack> {
   }) {
     return AnimatedPositionedDirectional(
       duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOut,
+      curve: _appleEase,
       end: end,
       top: top,
       child: Transform.rotate(
@@ -1143,7 +1203,7 @@ class _FolderStackState extends State<_FolderStack> {
                     top: 0,
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 140),
-                      curve: Curves.easeOut,
+                      curve: _appleEase,
                       transform: Matrix4.translationValues(
                         0,
                         _hover ? -1.5 : 0,

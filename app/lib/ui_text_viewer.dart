@@ -43,6 +43,7 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
   final _pageKeys = <int, GlobalKey>{};
   final _listKey = GlobalKey();
   final _scrollController = ScrollController();
+  bool _copyFlash = false; // copy button briefly shows the green check
   // App-level preview cache (survives dialog close/reopen, so a
   // reopened viewer shows previews instantly) + in-flight dedupe.
   // v1.0.2: true LRU eviction — inserting past the cap drops the
@@ -826,8 +827,33 @@ class _TextViewerDialogState extends State<_TextViewerDialog> {
                       .map((p) => '${p['text']}')
                       .join('\n\n');
                   await Clipboard.setData(ClipboardData(text: text));
+                  if (!mounted) return;
+                  setState(() => _copyFlash = true);
+                  Timer(const Duration(milliseconds: 1600), () {
+                    if (mounted) setState(() => _copyFlash = false);
+                  });
                 },
-                child: Text(tr('copyText')),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 320),
+                  switchInCurve: _springEase,
+                  switchOutCurve: _appleEase,
+                  transitionBuilder: (child, anim) => ScaleTransition(
+                    scale: anim,
+                    child: FadeTransition(opacity: anim, child: child),
+                  ),
+                  child: Text(
+                    _copyFlash ? tr('textCopied') : tr('copyText'),
+                    key: ValueKey(_copyFlash),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _copyFlash
+                        ? const TextStyle(
+                            color: Color(0xFF1E9D70),
+                            fontWeight: FontWeight.w800,
+                          )
+                        : null,
+                  ),
+                ),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context),
